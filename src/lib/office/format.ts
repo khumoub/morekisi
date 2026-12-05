@@ -9,6 +9,7 @@ export const METHOD_LABEL: Record<PaymentMethod, string> = {
   smega: "Smega",
   eft: "EFT / bank transfer",
   credit: "Credit (on account)",
+  layby: "Lay-bye",
 };
 
 export function fmtQty(n: number): string {

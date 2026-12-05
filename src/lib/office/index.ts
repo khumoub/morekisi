@@ -23,6 +23,7 @@ const NULL_FIELDS = {
   period: null,
   quote_no: null,
   order_no: null,
+  layby_no: null,
   order_action: null,
   reason: null,
   takings: null,
@@ -44,6 +45,13 @@ export function parseCommand(text: string): Interpretation {
 
   if (/^(who owes( us)?|debtors|balances)$/.test(t)) return { ...NULL_FIELDS, intent: "customer_balance" };
   if (/^(orders|open orders|new orders|pending orders|any (new )?orders)$/.test(t)) return { ...NULL_FIELDS, intent: "list_orders" };
+  const lbPay = /^(lb[-\s]*\d+)\s+(?:paid\s+)?p?\s*([\d,]+(?:\.\d+)?)(k?)\s*(cash|card|eft|orange money|om|myzaka|smega)?$/.exec(t);
+  if (lbPay) {
+    const method = lbPay[4] === "om" ? "orange_money" : lbPay[4] ? lbPay[4].replace(" ", "_") : null;
+    return { ...NULL_FIELDS, intent: "layby_payment", layby_no: lbPay[1], amount: Number(lbPay[2].replace(/,/g, "")) * (lbPay[3] ? 1000 : 1), payment_method: method as Interpretation["payment_method"] };
+  }
+  const lbCollect = /^(lb[-\s]*\d+)\s+(collected|picked up)$/.exec(t);
+  if (lbCollect) return { ...NULL_FIELDS, intent: "layby_collect", layby_no: lbCollect[1] };
   const cashUp = /^(?:cash[\s-]?up|till count|closing)\b[:\s]*(.*)$/.exec(t);
   if (cashUp) return { ...NULL_FIELDS, intent: "cash_up", takings: parseTakings(cashUp[1]) };
   const orderFirst = /^(accept|reject|cancel)\s+(ord[-\s]*\d+)(?:[,\s]+(?:delivery\s+)?(.+))?$/.exec(t);
@@ -104,6 +112,7 @@ const HELP = (name: string, shop: string) =>
   "• _quote Tlotlo 100 bricks and 10 cement_ / _QT-00012 accepted, cash_\n" +
   "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
   "• _cash up: cash 2900, card 450, orange money 300_\n" +
+  "• _layby for Kabelo: 2 paint, deposit 500 cash_ / _LB-00001 paid 200 cash_ / _LB-00001 collected_\n" +
   "• _how much rebar do we have?_ / _price of IBR sheets_\n" +
   "• _who owes us?_ / _sales today_ / _what sold best this month?_\n\n" +
   "I always show you a summary to *Confirm* before saving anything. Send */shop* to see your WhatsApp shop as a customer.";
@@ -174,8 +183,13 @@ export async function handleOffice(ctx: Context): Promise<void> {
   }
 
   // 2. Understand the message
+  // Exact commands ("stock cement", "accept ORD-45", "LB-3 paid 200 cash") are handled directly:
+  // more reliable than the AI for these, and no AI call is needed. Everything else goes to the AI.
+  const quick = parseCommand(text);
   let it: Interpretation;
-  if (ctx.ai) {
+  if (quick.intent !== "unclear") {
+    it = quick;
+  } else if (ctx.ai) {
     try {
       const [catalogue, recent] = await Promise.all([
         repo.catalogue(business.id),
@@ -213,6 +227,9 @@ export async function handleOffice(ctx: Context): Promise<void> {
       return;
 
     case "cash_up":
+    case "create_layby":
+    case "layby_payment":
+    case "layby_collect":
       await startDraft(ctx, it);
       return;
 

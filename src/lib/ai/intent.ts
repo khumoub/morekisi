@@ -18,6 +18,9 @@ export const INTENTS = [
   "order_action", // "accept ORD-45", "ORD-45 out for delivery", "ORD-45 delivered, paid cash"
   "list_orders", // "any new orders?", "open orders"
   "cash_up", // "cash up: cash 2900, card 450, orange money 300"
+  "create_layby", // "layby for Kabelo: 2 paint, deposit 500 cash"
+  "layby_payment", // "LB-00003 paid 200 orange money"
+  "layby_collect", // "LB-00003 collected"
   "check_stock", // "how much rebar do we have"
   "check_price", // "price of 6m IBR sheet"
   "customer_balance", // "who owes us", "Kabelo balance"
@@ -49,6 +52,7 @@ export const interpretationSchema = z.object({
   period: z.enum(PERIODS).nullable(),
   quote_no: z.string().nullable(), // for accept_quote: "QT-00012"
   order_no: z.string().nullable(), // for order_action: "ORD-00045"
+  layby_no: z.string().nullable(), // for layby_payment / layby_collect: "LB-00003"
   order_action: z.enum(ORDER_ACTIONS).nullable(),
   reason: z.string().nullable(), // for order_action reject/cancel
   takings: z.object({ cash: z.number().nullable(), card: z.number().nullable(), mobile: z.number().nullable() }).nullable(), // cash_up, Pula
@@ -65,7 +69,7 @@ const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type:
 export const interpretationJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "order_action", "reason", "takings", "question", "reply", "language"],
+  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "layby_no", "order_action", "reason", "takings", "question", "reply", "language"],
   properties: {
     intent: { type: "string", enum: [...INTENTS] },
     items: {
@@ -88,6 +92,7 @@ export const interpretationJsonSchema = {
     period: nullable({ type: "string", enum: [...PERIODS] }),
     quote_no: nullable({ type: "string" }),
     order_no: nullable({ type: "string" }),
+    layby_no: nullable({ type: "string" }),
     order_action: nullable({ type: "string", enum: [...ORDER_ACTIONS] }),
     reason: nullable({ type: "string" }),
     takings: nullable({

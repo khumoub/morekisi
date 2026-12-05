@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { contentText, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
-import type { Conversation, ConversationState, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { Conversation, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 
 const UNIQUE_VIOLATION = "23505";
@@ -79,6 +79,24 @@ function toOrder(r: OrderRow): OrderInfo {
     rejectReason: r.reject_reason,
     saleId: r.sale_id,
     items,
+  };
+}
+
+const LAYBY_SELECT = "id, layby_no, status, total, paid, due_date, customer_id, customers(name, wa_id), layby_items(description, qty, id)";
+
+function toLayby(r: Record<string, unknown>): LaybyInfo {
+  const c = r.customers as { name: string; wa_id: string | null } | null;
+  return {
+    id: r.id as string,
+    laybyNo: r.layby_no as string,
+    status: r.status as LaybyInfo["status"],
+    total: Number(r.total),
+    paid: Number(r.paid),
+    dueDate: r.due_date as string,
+    customerId: r.customer_id as string,
+    customerName: c?.name ?? "Customer",
+    customerWaId: c?.wa_id ?? null,
+    items: (r.layby_items as { description: string; qty: number; id: number }[]).sort((a, b) => a.id - b.id).map((i) => ({ description: i.description, qty: Number(i.qty) })),
   };
 }
 
@@ -688,6 +706,44 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       if (error) fail("completeOrder", error);
       const sale = data as { id: string; invoice_no: string; total: number };
       return { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) };
+    },
+
+    async createLayby({ businessId, userId, customerId, items, deposit, method }) {
+      const { data, error } = await db.rpc("create_layby", {
+        p_business: businessId,
+        p_user: userId,
+        p_customer: customerId,
+        p_items: items.map((i) => ({ product_id: i.productId, qty: i.qty, ...(i.unitPrice !== null && { unit_price: i.unitPrice }) })),
+        p_deposit: deposit,
+        p_method: method,
+      });
+      if (error) fail("createLayby", error);
+      const { data: l } = await db.from("laybys").select(LAYBY_SELECT).eq("id", (data as { id: string }).id).single();
+      return toLayby(l as Record<string, unknown>);
+    },
+
+    async findLayby(businessId, laybyNo) {
+      const { data } = await db.from("laybys").select(LAYBY_SELECT).eq("business_id", businessId).eq("layby_no", laybyNo).maybeSingle();
+      return data ? toLayby(data as Record<string, unknown>) : null;
+    },
+
+    async laybyPay(laybyId, userId, amount, method) {
+      const { data, error } = await db.rpc("layby_pay", { p_layby: laybyId, p_user: userId, p_amount: amount, p_method: method });
+      if (error) fail("laybyPay", error);
+      const { data: l } = await db.from("laybys").select(LAYBY_SELECT).eq("id", laybyId).single();
+      return { receiptNo: (data as { receipt_no: string }).receipt_no, layby: toLayby(l as Record<string, unknown>) };
+    },
+
+    async collectLayby(laybyId, userId) {
+      const { data, error } = await db.rpc("collect_layby", { p_layby: laybyId, p_user: userId });
+      if (error) fail("collectLayby", error);
+      const sale = data as { id: string; invoice_no: string; total: number };
+      return { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) };
+    },
+
+    async customerLaybys(customerId) {
+      const { data } = await db.from("laybys").select(LAYBY_SELECT).eq("customer_id", customerId).in("status", ["open", "paid"]).order("created_at");
+      return (data ?? []).map((l) => toLayby(l as Record<string, unknown>));
     },
 
     async assignDriver(orderId, driverId) {

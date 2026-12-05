@@ -44,6 +44,10 @@ export type Draft =
   /** A quotation. `customer.isNew` here means "just a name" — no customer record is created. */
   | { kind: "quote"; lines: DraftLine[]; customer: DraftCustomer | null; approvalReason?: string }
   | { kind: "quote_accept"; quoteId: string; quoteNo: string; method: PaymentMethod; methodDefaulted: boolean }
+  /** Reserve goods for a customer who pays in instalments; deposit paid now. */
+  | { kind: "layby"; lines: DraftLine[]; customer: DraftCustomer | null; deposit: number; method: PaymentMethod }
+  | { kind: "layby_pay"; laybyId: string; laybyNo: string; amount: number; method: PaymentMethod }
+  | { kind: "layby_collect"; laybyId: string; laybyNo: string }
   /** End-of-day takings declared by staff (thebe), for the shop's local date. */
   | { kind: "cash_up"; date: string; cash: number; card: number; mobile: number };
 
@@ -106,6 +110,54 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
       method,
       customer: it.customer ? { text: it.customer, id: null, name: null, isNew: false } : null,
     });
+    return;
+  }
+
+  if (it.intent === "create_layby") {
+    if (it.items.length === 0 || it.items.some((i) => !i.qty || i.qty <= 0)) {
+      await ctx.reply({ type: "text", text: "Which products and how many? For example: *layby for Kabelo: 2 tins white paint, deposit 500 cash*" });
+      return;
+    }
+    await advance(ctx, {
+      kind: "layby",
+      lines: it.items.map((i) => ({ text: i.product, qty: i.qty!, unitPrice: toThebe(i.unit_price), product: null })),
+      customer: it.customer ? { text: it.customer, id: null, name: null, isNew: false } : null,
+      deposit: toThebe(it.amount) ?? 0,
+      method: it.payment_method && it.payment_method !== "credit" ? it.payment_method : "cash",
+    });
+    return;
+  }
+
+  if (it.intent === "layby_payment" || it.intent === "layby_collect") {
+    const digits = it.layby_no?.match(/\d+/)?.[0];
+    const laybyNo = digits ? `LB-${digits.padStart(5, "0")}` : null;
+    const l = laybyNo ? await ctx.repo.findLayby(ctx.business.id, laybyNo) : null;
+    if (!l) {
+      await ctx.reply({ type: "text", text: laybyNo ? `I couldn't find lay-bye *${laybyNo}*.` : "Which lay-bye? For example: *LB-00003 paid 200 cash*" });
+      return;
+    }
+    if (it.intent === "layby_collect") {
+      if (l.status !== "paid") {
+        await ctx.reply({ type: "text", text: `${l.laybyNo} isn't fully paid yet: ${formatPula(l.total - l.paid)} still owed.` });
+        return;
+      }
+      await advance(ctx, { kind: "layby_collect", laybyId: l.id, laybyNo: l.laybyNo });
+      return;
+    }
+    const amount = toThebe(it.amount);
+    if (!amount || amount <= 0) {
+      await ctx.reply({ type: "text", text: `How much was paid on ${l.laybyNo}? For example: *${l.laybyNo} paid 200 cash*` });
+      return;
+    }
+    if (l.status !== "open") {
+      await ctx.reply({ type: "text", text: `${l.laybyNo} is ${l.status === "paid" ? "already fully paid" : l.status}.` });
+      return;
+    }
+    if (amount > l.total - l.paid) {
+      await ctx.reply({ type: "text", text: `Only ${formatPula(l.total - l.paid)} is still owed on ${l.laybyNo}.` });
+      return;
+    }
+    await advance(ctx, { kind: "layby_pay", laybyId: l.id, laybyNo: l.laybyNo, amount, method: it.payment_method && it.payment_method !== "credit" ? it.payment_method : "cash" });
     return;
   }
 
@@ -212,7 +264,7 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
   }
 
   // 2. Customer
-  if (draft.kind === "sale" || draft.kind === "payment" || draft.kind === "quote") {
+  if (draft.kind === "sale" || draft.kind === "payment" || draft.kind === "quote" || draft.kind === "layby") {
     const c = draft.customer;
     if (c && !c.id && !c.isNew) {
       const matches = await repo.matchCustomers(business.id, c.text);
@@ -233,18 +285,18 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
         const options = matches.slice(0, 9).map((m) => ({ id: m.id, name: m.name }));
         await save(ctx, draft, { stage: "choose_customer", options });
         const rows = options.map((o, n) => ({ id: `pick:${n}`, title: o.name }));
-        if (draft.kind === "sale") rows.push({ id: "pick:new", title: `New: ${titleCase(c.text)}` });
+        if (draft.kind === "sale" || draft.kind === "layby") rows.push({ id: "pick:new", title: `New: ${titleCase(c.text)}` });
         if (draft.kind === "quote") rows.push({ id: "pick:new", title: `Someone else: ${titleCase(c.text)}` });
         await ctx.reply({ type: "list", body: `Which customer is *${c.text}*?`, button: "Choose customer", sections: [{ rows }] });
         return;
       }
     }
-    const needsCustomer = draft.kind === "payment" || (draft.kind === "sale" && draft.method === "credit");
+    const needsCustomer = draft.kind === "payment" || draft.kind === "layby" || (draft.kind === "sale" && draft.method === "credit");
     if (needsCustomer && !draft.customer) {
       await save(ctx, draft, { stage: "need_customer" });
       await ctx.reply({
         type: "text",
-        text: draft.kind === "payment" ? "Which customer paid? Reply with their name." : "Who is this credit sale for? Reply with the customer's name.",
+        text: draft.kind === "payment" ? "Which customer paid? Reply with their name." : draft.kind === "layby" ? "Who is this lay-bye for? Reply with the customer's name." : "Who is this credit sale for? Reply with the customer's name.",
       });
       return;
     }
@@ -356,6 +408,36 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     ].join("\n");
   }
 
+  if (draft.kind === "layby") {
+    const settings = await repo.shopSettings(business.id);
+    const total = grandTotal(draft.lines.reduce((t, l) => t + lineTotal(l.qty, l.unitPrice ?? l.product!.price), 0), settings);
+    return [
+      `🗓️ *Lay-bye — ${draft.customer?.name}*`,
+      "",
+      ...draft.lines.map((l) => `${fmtQty(l.qty)} × ${l.product!.name} @ ${formatPula(l.unitPrice ?? l.product!.price)}`),
+      "",
+      `*Total ${formatPula(total)}*`,
+      `Deposit now: ${formatPula(draft.deposit)}${draft.deposit ? ` (${METHOD_LABEL[draft.method]})` : ""}`,
+      `Balance to pay: ${formatPula(total - draft.deposit)} within 90 days`,
+      "The goods are set aside until it's paid and collected.",
+      ...(draft.customer?.isNew ? ["", `👤 New customer *${draft.customer.name}* will be added`] : []),
+    ].join("\n");
+  }
+
+  if (draft.kind === "layby_pay" || draft.kind === "layby_collect") {
+    const l = (await repo.findLayby(business.id, draft.laybyNo))!;
+    if (draft.kind === "layby_collect") {
+      return [`📦 *${l.laybyNo} collected — ${l.customerName}*`, "", ...l.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`), "", `Fully paid: ${formatPula(l.total)}. Confirm to hand over the goods and issue the invoice.`].join("\n");
+    }
+    return [
+      `💵 *Lay-bye payment — ${l.laybyNo} (${l.customerName})*`,
+      "",
+      `Amount: *${formatPula(draft.amount)}* (${METHOD_LABEL[draft.method]})`,
+      `Paid so far: ${formatPula(l.paid)} → *${formatPula(l.paid + draft.amount)}* of ${formatPula(l.total)}`,
+      l.paid + draft.amount >= l.total ? "🎉 This completes the lay-bye. The customer can collect." : `Still owed after this: ${formatPula(l.total - l.paid - draft.amount)}`,
+    ].join("\n");
+  }
+
   if (draft.kind === "cash_up") {
     return [
       `🧮 *Cash-up for ${draft.date}*`,
@@ -437,7 +519,7 @@ export async function continuePending(ctx: Context, payload: PendingPayload, exp
 
     case "choose_customer": {
       if (!("customer" in draft) || !draft.customer) return false;
-      if (buttonId === "pick:new" && (draft.kind === "sale" || draft.kind === "quote")) {
+      if (buttonId === "pick:new" && (draft.kind === "sale" || draft.kind === "quote" || draft.kind === "layby")) {
         draft.customer = { ...draft.customer, isNew: true, name: titleCase(draft.customer.text) };
         await advance(ctx, draft);
         return true;
@@ -625,6 +707,49 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
         type: "text",
         text: `✅ Payment saved (*${receiptNo}*): ${formatPula(draft.amount)} from ${draft.customer!.name}. Balance now *${formatPula(balance)}*.`,
       });
+      return;
+    }
+
+    if (draft.kind === "layby") {
+      let customerId = draft.customer!.id;
+      if (draft.customer!.isNew) customerId = (await repo.createCustomer(business.id, draft.customer!.name!)).id;
+      const l = await repo.createLayby({
+        businessId: business.id,
+        userId,
+        customerId: customerId!,
+        items: draft.lines.map((x) => ({ productId: x.product!.id, qty: x.qty, unitPrice: x.unitPrice })),
+        deposit: draft.deposit,
+        method: draft.method,
+      });
+      await ctx.reply({ type: "text", text: `✅ Lay-bye *${l.laybyNo}* saved for ${l.customerName}: ${formatPula(l.total)}, paid ${formatPula(l.paid)}, owing ${formatPula(l.total - l.paid)} by ${l.dueDate}. Goods are set aside.\nRecord payments with *${l.laybyNo} paid 200 cash*.` });
+      if (l.customerWaId) {
+        await ctx.sendTo(l.customerWaId, {
+          type: "text",
+          text: `🗓️ Your lay-bye *${l.laybyNo}* at *${business.name}* is set up.\n${l.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`).join("\n")}\nTotal ${formatPula(l.total)} · paid ${formatPula(l.paid)} · balance ${formatPula(l.total - l.paid)} by ${l.dueDate}.\nWe're keeping the goods for you. 🙏`,
+        });
+      }
+      return;
+    }
+
+    if (draft.kind === "layby_pay") {
+      const { receiptNo, layby: l } = await repo.laybyPay(draft.laybyId, userId, draft.amount, draft.method);
+      const done = l.status === "paid";
+      await ctx.reply({ type: "text", text: `✅ ${receiptNo}: ${formatPula(draft.amount)} on ${l.laybyNo}. ${done ? "🎉 Fully paid: ready to collect." : `Still owed: ${formatPula(l.total - l.paid)}.`}` });
+      if (l.customerWaId) {
+        await ctx.sendTo(l.customerWaId, {
+          type: "text",
+          text: done
+            ? `🎉 Your lay-bye *${l.laybyNo}* is fully paid (${formatPula(l.total)}). Your goods are ready to collect at *${business.name}*!`
+            : `🙏 Thank you! ${formatPula(draft.amount)} received for lay-bye *${l.laybyNo}* (receipt ${receiptNo}). Balance: ${formatPula(l.total - l.paid)}.`,
+        });
+      }
+      return;
+    }
+
+    if (draft.kind === "layby_collect") {
+      const sale = await repo.collectLayby(draft.laybyId, userId);
+      const pdfSent = await sendPdf(ctx, () => repo.invoiceData(sale.id), `${sale.invoiceNo}.pdf`, `${sale.invoiceNo} · ${formatPula(sale.total)}`);
+      await ctx.reply({ type: "text", text: `✅ ${draft.laybyNo} collected. Invoice *${sale.invoiceNo}* (${formatPula(sale.total)})${pdfSent ? "" : ": the PDF couldn't be created right now"}.` });
       return;
     }
 

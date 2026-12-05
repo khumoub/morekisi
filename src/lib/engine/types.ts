@@ -83,7 +83,7 @@ export interface ShopProduct {
   available: number;
 }
 
-export type PaymentMethod = "cash" | "card" | "orange_money" | "myzaka" | "smega" | "eft" | "credit";
+export type PaymentMethod = "cash" | "card" | "orange_money" | "myzaka" | "smega" | "eft" | "credit" | "layby";
 
 export interface ShopSettings {
   vatRegistered: boolean;
@@ -127,6 +127,19 @@ export interface OrderInfo {
   rejectReason: string | null;
   saleId: string | null;
   items: { description: string; qty: number; unitPrice: number; lineTotal: number }[];
+}
+
+export interface LaybyInfo {
+  id: string;
+  laybyNo: string;
+  status: "open" | "paid" | "collected" | "cancelled";
+  total: number;
+  paid: number;
+  dueDate: string;
+  customerId: string;
+  customerName: string;
+  customerWaId: string | null;
+  items: { description: string; qty: number }[];
 }
 
 /** A staff member to alert, with when they last messaged (for WhatsApp's 24-hour window). */
@@ -293,6 +306,20 @@ export interface Repo {
 
   /** Goods for a purchase order arrived (everything as ordered). */
   receivePurchaseOrder(businessId: string, poNo: string, userId: string): Promise<{ ok: true; supplier: string; lines: number } | { ok: false; message: string }>;
+
+  // Lay-bye
+  createLayby(input: {
+    businessId: string;
+    userId: string;
+    customerId: string;
+    items: { productId: string; qty: number; unitPrice: number | null }[];
+    deposit: number;
+    method: PaymentMethod;
+  }): Promise<LaybyInfo>;
+  findLayby(businessId: string, laybyNo: string): Promise<LaybyInfo | null>;
+  laybyPay(laybyId: string, userId: string, amount: number, method: PaymentMethod): Promise<{ receiptNo: string; layby: LaybyInfo }>;
+  collectLayby(laybyId: string, userId: string): Promise<{ id: string; invoiceNo: string; total: number }>;
+  customerLaybys(customerId: string): Promise<LaybyInfo[]>;
 
   // Drivers
   assignDriver(orderId: string, driverId: string): Promise<OrderInfo>;

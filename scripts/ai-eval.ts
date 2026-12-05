@@ -87,6 +87,9 @@ const cases: Case[] = [
   { message: "reject ORD-46 we don't have the sand", expect: { intent: "order_action", order_no: "46", order_action: "reject" } },
   { message: "any new orders?", expect: { intent: "list_orders" } },
   { message: "cash up: cash 2900, card 450, orange money 300", expect: { intent: "cash_up" } },
+  { message: "layby for Kabelo: 2 tins white paint, deposit 500 cash", expect: { intent: "create_layby", customer: "Kabelo", amount: 500, payment_method: "cash", items: [{ product: "Plascon Wall Paint White 20L", qty: 2 }] } },
+  { message: "LB-3 paid 200 orange money", expect: { intent: "layby_payment", amount: 200, payment_method: "orange_money" } },
+  { message: "lb 3 collected", expect: { intent: "layby_collect" } },
   { message: "QT-00012 accepted, cash", expect: { intent: "accept_quote", quote_no: "00012", payment_method: "cash" } },
   { message: "Tlotlo accepted quote 15 on account", expect: { intent: "accept_quote", quote_no: "15", payment_method: "credit" } },
 

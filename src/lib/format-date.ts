@@ -17,4 +17,5 @@ export const METHOD_LABEL: Record<string, string> = {
   smega: "Smega",
   eft: "EFT",
   credit: "Credit",
+  layby: "Lay-bye",
 };

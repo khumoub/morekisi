@@ -1,7 +1,7 @@
 import { handleInbound } from "@/lib/engine/handle";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { JsonRequest, LlmProvider, TextRequest } from "@/lib/ai/provider";
-import type { Conversation, CustomerMatch, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { Conversation, CustomerMatch, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InboundContent, InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 
@@ -48,6 +48,7 @@ const NULLS = {
   period: null,
   quote_no: null,
   order_no: null,
+  layby_no: null,
   order_action: null,
   reason: null,
   takings: null,
@@ -76,6 +77,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const lastInbound = new Map<string, string>();
   const optOuts = new Map<string, boolean>();
   const proofs = new Map<string, string>();
+  const laybys: (LaybyInfo & { lines: { productId: string; qty: number; unitPrice: number }[] })[] = [];
 
   const products: Product[] = [
     { id: "p1", name: "Cement 42.5N 50kg", unit: "bag", price: 9500, onHand: 54, available: 54, reorderLevel: 50, trackStock: true, showInShop: true },
@@ -379,6 +381,43 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       o.saleId = sale.id;
       return sale;
     },
+    async createLayby(input) {
+      const lines = input.items.map((i) => ({ productId: i.productId, qty: i.qty, unitPrice: i.unitPrice ?? products.find((p) => p.id === i.productId)!.price }));
+      const total = lines.reduce((t, l) => t + Math.round(l.qty * l.unitPrice), 0);
+      const c = customers.find((x) => x.id === input.customerId);
+      const l = {
+        id: `lb${laybys.length + 1}`,
+        laybyNo: `LB-${String(laybys.length + 1).padStart(5, "0")}`,
+        status: input.deposit >= total ? ("paid" as const) : ("open" as const),
+        total,
+        paid: input.deposit,
+        dueDate: "2027-02-09",
+        customerId: input.customerId,
+        customerName: c?.name ?? "Customer",
+        customerWaId: c ? `wa-${c.id}` : null,
+        items: lines.map((x) => ({ description: products.find((p) => p.id === x.productId)!.name, qty: x.qty })),
+        lines,
+      };
+      laybys.push(l);
+      return l;
+    },
+    async findLayby(_b, no) {
+      return laybys.find((l) => l.laybyNo === no) ?? null;
+    },
+    async laybyPay(id, _u, amount) {
+      const l = laybys.find((x) => x.id === id)!;
+      l.paid += amount;
+      if (l.paid >= l.total) l.status = "paid";
+      return { receiptNo: "RCPT-00009", layby: l };
+    },
+    async collectLayby(id, userId) {
+      const l = laybys.find((x) => x.id === id)!;
+      l.status = "collected";
+      return repo.createSale({ businessId: "b1", userId, customerId: l.customerId, method: "layby", items: l.lines });
+    },
+    async customerLaybys(customerId) {
+      return laybys.filter((l) => l.customerId === customerId && (l.status === "open" || l.status === "paid"));
+    },
     async assignDriver(orderId, driverId) {
       const o = orders.find((x) => x.id === orderId)!;
       o.driverId = driverId;
@@ -471,5 +510,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, proofs, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, proofs, laybys, advance };
 }

@@ -411,3 +411,45 @@ describe("cash-up", () => {
     expect(shop.lastText()).toContain("Count the till");
   });
 });
+
+describe("lay-bye", () => {
+  const MAKE = "layby for kabelo: 2 rebar, deposit 50 cash";
+  const ai = () =>
+    new FakeAI({ [MAKE]: { intent: "create_layby", items: [{ product: "Rebar Y12 6m", qty: 2, unit_price: null }], customer: "kabelo", amount: 50, payment_method: "cash" } });
+
+  it("create with deposit → instalments → fully paid → collected with invoice; customer kept informed", async () => {
+    const shop = fakeShop({ ai: ai() });
+    await shop.say(STAFF, MAKE);
+    expect(shop.lastText()).toContain("🗓️ *Lay-bye — Kabelo Molefe*");
+    expect(shop.lastText()).toContain("*Total P240.00*");
+    expect(shop.lastText()).toContain("Balance to pay: P190.00 within 90 days");
+    await shop.tap(STAFF, "pa:yes");
+    expect(shop.laybys[0]).toMatchObject({ laybyNo: "LB-00001", total: 24000, paid: 5000 });
+    expect(shop.sentTo("wa-c1").at(-1)).toContain("Your lay-bye *LB-00001*");
+
+    await shop.say(STAFF, "LB-1 paid 100 om"); // keyword rules (no AI script for it)
+    expect(shop.lastText()).toContain("Paid so far: P50.00 → *P150.00* of P240.00");
+    await shop.tap(STAFF, "pa:yes");
+    expect(shop.sentTo("wa-c1").at(-1)).toContain("Balance: P90.00");
+
+    await shop.say(STAFF, "lb 1 collected");
+    expect(shop.lastText()).toContain("isn't fully paid yet: P90.00 still owed");
+    await shop.say(STAFF, "LB-00001 paid 200 cash");
+    expect(shop.lastText()).toContain("Only P90.00 is still owed");
+    await shop.say(STAFF, "LB-00001 paid 90 cash");
+    await shop.tap(STAFF, "pa:yes");
+    expect(shop.sentTo("wa-c1").at(-1)).toContain("fully paid (P240.00)");
+
+    await shop.say(STAFF, "LB-00001 collected");
+    await shop.tap(STAFF, "pa:yes");
+    expect(shop.sales[0]).toMatchObject({ method: "layby", customerId: "c1" });
+    expect(shop.files.at(-1)!.filename).toBe("INV-00001.pdf");
+  });
+
+  it("lay-bye needs a customer", async () => {
+    const msg = "layby 1 rebar deposit 20";
+    const shop = fakeShop({ ai: new FakeAI({ [msg]: { intent: "create_layby", items: [{ product: "Rebar Y12 6m", qty: 1, unit_price: null }], amount: 20 } }) });
+    await shop.say(STAFF, msg);
+    expect(shop.lastText()).toContain("Who is this lay-bye for?");
+  });
+});

@@ -41,6 +41,7 @@ export const PAYMENT_LABEL: Record<string, string> = {
   smega: "Smega",
   eft: "EFT / bank transfer",
   credit: "On account (credit)",
+  layby: "Lay-bye (paid in instalments)",
 };
 
 const GREEN = "#047857";

@@ -234,3 +234,28 @@ describe("reminders and promotions on the real database", () => {
     expect((await sendCampaign(c!.id)).sent).toBe(0); // can't send twice
   });
 });
+
+describe("lay-bye on the real database", () => {
+  it("deposit sets stock aside; WhatsApp instalments; collection becomes a sale", async () => {
+    const shopId = "d0000000-0000-0000-0000-000000000001";
+    const { data: paint } = await db.from("products").select("id").eq("sku", "PW20").single();
+    const availBefore = Number((await db.from("product_stock").select("available").eq("product_id", paint!.id).single()).data!.available);
+    const l = await repo.createLayby({ businessId: shopId, userId: "d1000000-0000-0000-0000-000000000002", customerId: "d4000000-0000-0000-0000-000000000003", items: [{ productId: paint!.id, qty: 1, unitPrice: null }], deposit: 10000, method: "cash" });
+    expect(l.laybyNo).toMatch(/^LB-\d{5}$/);
+    const availAfter = Number((await db.from("product_stock").select("available").eq("product_id", paint!.id).single()).data!.available);
+    expect(availAfter).toBe(availBefore - 1);
+
+    await say(STAFF, `${l.laybyNo} paid ${(l.total - 10000) / 100} om`);
+    expect(lastText()).toContain("This completes the lay-bye");
+    await say(STAFF, "yes");
+    const toStaff = sent.filter((x) => x.to === STAFF).map((x) => ("text" in x.msg ? x.msg.text : ""));
+    expect(toStaff.at(-1)).toContain("Fully paid: ready to collect");
+    await say(STAFF, `${l.laybyNo} collected`);
+    await say(STAFF, "yes");
+    expect(sent.filter((x) => x.to === STAFF).map((x) => ("text" in x.msg ? x.msg.text : "")).at(-1)).toMatch(/collected\. Invoice \*INV-\d{5}\*/);
+    const { data: done } = await db.from("laybys").select("status, sale_id").eq("id", l.id).single();
+    expect(done!.status).toBe("collected");
+    const { data: sale } = await db.from("sales").select("payment_method").eq("id", done!.sale_id).single();
+    expect(sale!.payment_method).toBe("layby");
+  });
+});

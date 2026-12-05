@@ -334,15 +334,17 @@ async function showOrders(ctx: Context, customer: Customer) {
 }
 
 async function showAccount(ctx: Context, customer: Customer) {
-  const [{ balance }, invoices] = await Promise.all([
+  const [{ balance }, invoices, laybys] = await Promise.all([
     ctx.repo.customerBalance(customer.id),
     ctx.repo.customerInvoices(customer.id, 3),
+    ctx.repo.customerLaybys(customer.id),
   ]);
   await ctx.reply({
     type: "text",
     text: [
       `👤 *${customer.name}*`,
       balance > 0 ? `You owe *${formatPula(balance)}*.` : balance < 0 ? `You have *${formatPula(-balance)}* credit with us.` : "Your account is fully paid. 🎉",
+      ...laybys.map((l) => `🗓️ Lay-bye ${l.laybyNo}: paid ${formatPula(l.paid)} of ${formatPula(l.total)}${l.status === "paid" ? " ✅ ready to collect" : ` (by ${l.dueDate})`}`),
       ...(invoices.length ? ["", "Recent invoices:", ...invoices.map((i) => `• ${i.invoiceNo}: ${formatPula(i.total)}`)] : []),
       ...(balance > 0 ? ["", "Ask us for a statement any time."] : []),
     ].join("\n"),
