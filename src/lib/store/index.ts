@@ -1,61 +1,114 @@
+import { interpretStore, type StoreInterpretation } from "@/lib/ai/store-intent";
 import { formatPula } from "@/lib/money";
-import type { Context, ShopProduct } from "@/lib/engine/types";
+import { alertStaff } from "@/lib/engine/alerts";
+import { clearWinner } from "@/lib/engine/matching";
+import type { CartLine, CheckoutState, Context, ConversationState, Customer, OrderInfo, ProductMatch, ShopProduct } from "@/lib/engine/types";
 
 /**
  * Storefront: messages from customers (and staff testing with /shop).
- * Week 1: welcome menu, catalogue browsing, product questions answered from the database,
- * quote requests and "talk to a person" handover. Cart and checkout arrive in week 5.
+ * Browse → pick product → quantity → cart → delivery/collection → place order (staff approve).
+ * Product names, prices, stock and delivery fees always come from the database.
  */
 
 export const IDS = {
   browse: "store:browse",
   quote: "store:quote",
   human: "store:human",
+  cart: "store:cart",
+  orders: "store:orders",
+  account: "store:account",
+  checkout: "co:start",
+  emptyCart: "co:empty",
+  delivery: "co:delivery",
+  collection: "co:collect",
+  place: "co:place",
+  cancel: "co:cancel",
+  areaOther: "area:other",
+  area: (i: number) => `area:${i}`,
   category: (id: string) => `cat:${id}`,
+  product: (id: string) => `prod:${id}`,
 } as const;
 
-type StoreIntent =
-  | { kind: "menu" }
-  | { kind: "browse" }
-  | { kind: "category"; id: string }
-  | { kind: "quote" }
-  | { kind: "human" }
-  | { kind: "ask_product"; query: string }
-  | { kind: "back_to_office" }
-  | { kind: "other"; text: string };
+const STATUS_LABEL: Record<OrderInfo["status"], string> = {
+  pending_approval: "⏳ Waiting for the shop to confirm",
+  confirmed: "✅ Confirmed, being prepared",
+  ready: "📦 Ready",
+  out_for_delivery: "🚚 Out for delivery",
+  completed: "✅ Completed",
+  rejected: "❌ Not accepted",
+  cancelled: "❌ Cancelled",
+};
 
-export function parseStoreMessage(ctx: Pick<Context, "message">): StoreIntent {
-  const c = ctx.message.content;
-  if (c.kind === "button" || c.kind === "list") {
-    if (c.id === IDS.browse) return { kind: "browse" };
-    if (c.id === IDS.quote) return { kind: "quote" };
-    if (c.id === IDS.human) return { kind: "human" };
-    if (c.id.startsWith("cat:")) return { kind: "category", id: c.id.slice(4) };
-    return { kind: "menu" };
-  }
-  if (c.kind !== "text") return { kind: "menu" };
+const fmtQty = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2))));
 
-  const t = c.text.trim().toLowerCase().replace(/[?!.]+$/, "");
-  if (t === "/office") return { kind: "back_to_office" };
-  if (/^(hi|hello|hey|dumela|menu|start|good (morning|afternoon|evening))\b/.test(t) && t.split(/\s+/).length <= 4) {
-    return { kind: "menu" };
-  }
-  if (/\b(talk to|speak to|call me|agent|human|person|someone)\b/.test(t)) return { kind: "human" };
-  if (/^(browse|catalogue|catalog|products|shop)$/.test(t)) return { kind: "browse" };
-  if (/^(quote|quotation)$/.test(t)) return { kind: "quote" };
+// ───────────────────────── Understanding (AI, or keyword rules without it) ─────────────────────────
+
+const BLANK: StoreInterpretation = { intent: "unclear", items: [], fulfilment: null, place: null, reply: null, language: "en" };
+
+/** Keyword fallback, also used for the most common phrases to save an AI call. */
+export function parseStoreText(text: string): StoreInterpretation | null {
+  const t = text.trim().toLowerCase().replace(/[?!.]+$/, "");
+  const is = (intent: StoreInterpretation["intent"], extra: Partial<StoreInterpretation> = {}) => ({ ...BLANK, intent, ...extra });
+
+  if (/^(hi|hello|hey|dumela|menu|start|good (morning|afternoon|evening))\b/.test(t) && t.split(/\s+/).length <= 4) return is("greeting");
+  if (/^(thanks|thank you|ke a leboga|bye|ok thanks)\b/.test(t)) return is("thanks");
+  if (/\b(talk to|speak to|call me|agent|human|person|someone)\b/.test(t)) return is("talk_to_human");
+  if (/^(browse|catalogue|catalog|products|shop)$/.test(t)) return is("browse");
+  if (/^(quote|quotation)$/.test(t)) return is("request_quote");
+  if (/^(cart|my cart|basket|my basket|view cart)$/.test(t)) return is("view_cart");
+  if (/^(checkout|check out|place order|order now|that'?s all|done)$/.test(t)) return is("checkout");
+  if (/\b(my orders?|order status|where is my order)\b/.test(t)) return is("order_status");
+  if (/\b(my balance|how much do i owe|my account|my invoices)\b/.test(t)) return is("my_account");
+
+  const add = /^(?:add|i want|i need|order|buy|ke batla)\s+(\d+(?:\.\d+)?)\s*(?:x\s*)?(?:bags?|pcs|pieces|units)?\s*(?:of\s+)?(.+)$/.exec(t);
+  if (add) return is("add_to_cart", { items: [{ product: add[2], qty: Number(add[1]) }] });
 
   const ask = /^(?:do you (?:have|sell|stock)|is there|price (?:of|for)|how much (?:is|are|for)|o na le)\s+(?:any |a |an |the )?(.+)$/.exec(t);
-  if (ask) return { kind: "ask_product", query: ask[1] };
-
-  return { kind: "other", text: c.text };
+  if (ask) return is("product_question", { items: [{ product: ask[1], qty: null }] });
+  return null;
 }
 
-function availability(p: ShopProduct): string {
+async function understand(ctx: Context, text: string): Promise<StoreInterpretation> {
+  const quick = parseStoreText(text);
+  if (quick || !ctx.ai) return quick ?? BLANK;
+  try {
+    const [catalogue, recent] = await Promise.all([
+      ctx.repo.catalogue(ctx.business.id),
+      ctx.repo.recentMessages(ctx.conversation.id, 9),
+    ]);
+    return await interpretStore(ctx.ai, {
+      shopName: ctx.business.name,
+      catalogue,
+      history: recent.slice(0, -1).map((m) => ({ from: m.direction === "in" ? "customer" : "shop", text: m.text })),
+      message: text,
+    });
+  } catch (err) {
+    console.error("store ai failed", err);
+    return BLANK;
+  }
+}
+
+// ───────────────────────── Helpers ─────────────────────────
+
+async function setState(ctx: Context, patch: Partial<ConversationState>) {
+  ctx.conversation.state = { ...ctx.conversation.state, ...patch };
+  await ctx.repo.updateConversation(ctx.conversation.id, { state: ctx.conversation.state });
+}
+
+async function clearFlow(ctx: Context) {
+  await setState(ctx, { step: undefined, productId: undefined, pendingQty: undefined, checkout: undefined });
+}
+
+function availability(p: Pick<ShopProduct, "available">): string {
   return p.available > 0 ? "✅ In stock" : "❌ Out of stock";
 }
 
 function productLine(p: ShopProduct): string {
   return `*${p.name}*: ${formatPula(p.price)} / ${p.unit} · ${availability(p)}`;
+}
+
+function cartTotal(lines: CartLine[]) {
+  return lines.reduce((t, l) => t + Math.round(l.qty * l.price), 0);
 }
 
 async function sendMenu(ctx: Context, intro?: string): Promise<void> {
@@ -65,6 +118,7 @@ async function sendMenu(ctx: Context, intro?: string): Promise<void> {
   await ctx.reply({
     type: "buttons",
     body: intro ? `${intro}\n\n${welcome}` : welcome,
+    footer: "Type “cart”, “my orders” or “my account” any time",
     buttons: [
       { id: IDS.browse, title: "Browse products" },
       { id: IDS.quote, title: "Request a quote" },
@@ -73,126 +127,426 @@ async function sendMenu(ctx: Context, intro?: string): Promise<void> {
   });
 }
 
-async function handoverToHuman(ctx: Context, text: string): Promise<void> {
-  await ctx.repo.updateConversation(ctx.conversation.id, {
-    mode: "human",
-    state: { ...ctx.conversation.state, step: undefined },
+async function sendProductList(ctx: Context, products: ShopProduct[], body: string): Promise<void> {
+  if (products.length === 0) {
+    await ctx.reply({ type: "text", text: "There are no products in this section right now." });
+    return;
+  }
+  const shown = products.slice(0, 10);
+  await ctx.reply({
+    type: "list",
+    body: products.length > 10 ? `${body}\n\nShowing 10 of ${products.length}. Type a product name to find others.` : body,
+    button: "Choose product",
+    sections: [{ rows: shown.map((p) => ({ id: IDS.product(p.id), title: p.name, description: `${formatPula(p.price)} / ${p.unit} · ${p.available > 0 ? "in stock" : "out of stock"}` })) }],
   });
-  await ctx.reply({ type: "text", text });
 }
 
-export async function handleStore(ctx: Context): Promise<void> {
-  const { repo, business, conversation } = ctx;
+async function askQuantity(ctx: Context, p: ProductMatch): Promise<void> {
+  await setState(ctx, { step: "awaiting_qty", productId: p.id, pendingQty: undefined });
+  const stock = p.trackStock ? (p.available > 0 ? `${fmtQty(p.available)} in stock` : "out of stock, the shop will confirm") : "";
+  await ctx.reply({
+    type: "text",
+    text: `How many *${p.name}* would you like? (${formatPula(p.price)} / ${p.unit}${stock ? `, ${stock}` : ""})\nReply with a number.`,
+  });
+}
 
-  // A quote request: whatever the customer sends next is their list of items.
-  if (conversation.state.step === "awaiting_quote_items" && ctx.message.content.kind === "text") {
-    await handoverToHuman(
-      ctx,
-      `Thank you! 📝 We've sent your list to the *${business.name}* team. They'll reply here with a quotation shortly.`,
-    );
+async function addToCart(ctx: Context, customer: Customer, p: ProductMatch, qty: number): Promise<void> {
+  const current = (await ctx.repo.cart(ctx.business.id, customer.id)).find((l) => l.productId === p.id)?.qty ?? 0;
+  await ctx.repo.cartSet(ctx.business.id, customer.id, p.id, current + qty);
+}
+
+export async function showCart(ctx: Context, customer: Customer, intro?: string): Promise<void> {
+  const lines = await ctx.repo.cart(ctx.business.id, customer.id);
+  if (lines.length === 0) {
+    await ctx.reply({
+      type: "buttons",
+      body: `${intro ? `${intro}\n\n` : ""}🛒 Your cart is empty.`,
+      buttons: [{ id: IDS.browse, title: "Browse products" }],
+    });
+    return;
+  }
+  const short = lines.filter((l) => l.trackStock && l.qty > l.available);
+  await ctx.reply({
+    type: "buttons",
+    body: [
+      ...(intro ? [intro, ""] : []),
+      "🛒 *Your order*",
+      ...lines.map((l) => `${fmtQty(l.qty)} × ${l.name} @ ${formatPula(l.price)} = ${formatPula(Math.round(l.qty * l.price))}`),
+      "",
+      `*Total ${formatPula(cartTotal(lines))}*`,
+      ...short.map((l) => `⚠️ Only ${fmtQty(Math.max(l.available, 0))} ${l.unit} of ${l.name} in stock; the shop will confirm.`),
+    ].join("\n"),
+    buttons: [
+      { id: IDS.checkout, title: "✅ Checkout" },
+      { id: IDS.browse, title: "🛍️ Add more" },
+      { id: IDS.emptyCart, title: "🗑️ Empty cart" },
+    ],
+  });
+}
+
+// ───────────────────────── Checkout ─────────────────────────
+
+async function startCheckout(ctx: Context, customer: Customer, it?: StoreInterpretation): Promise<void> {
+  const lines = await ctx.repo.cart(ctx.business.id, customer.id);
+  if (lines.length === 0) {
+    await showCart(ctx, customer);
+    return;
+  }
+  if (it?.fulfilment === "collection") return chooseCollection(ctx, customer);
+  if (it?.fulfilment === "delivery" || it?.place) return chooseDelivery(ctx, customer, it.place);
+  await setState(ctx, { step: "checkout_fulfilment", checkout: {} });
+  await ctx.reply({
+    type: "buttons",
+    body: "How would you like to get your order?",
+    buttons: [
+      { id: IDS.delivery, title: "🚚 Delivery" },
+      { id: IDS.collection, title: "🏪 Collect from shop" },
+      { id: IDS.cancel, title: "❌ Not now" },
+    ],
+  });
+}
+
+async function chooseCollection(ctx: Context, customer: Customer) {
+  await setState(ctx, { checkout: { fulfilment: "collection", fee: 0 } });
+  await confirmCheckout(ctx, customer);
+}
+
+async function chooseDelivery(ctx: Context, customer: Customer, place?: string | null) {
+  const { deliveryAreas } = await ctx.repo.shopSettings(ctx.business.id);
+  const match = place ? deliveryAreas.find((a) => place.toLowerCase().includes(a.name.toLowerCase())) : undefined;
+  if (match || deliveryAreas.length === 0) {
+    await setState(ctx, { checkout: { fulfilment: "delivery", area: match?.name ?? place ?? null, fee: match ? match.fee : null } });
+    return askAddress(ctx);
+  }
+  await setState(ctx, { step: "checkout_area", checkout: { fulfilment: "delivery" } });
+  await ctx.reply({
+    type: "list",
+    body: "Where should we deliver?",
+    button: "Choose area",
+    sections: [
+      {
+        rows: [
+          ...deliveryAreas.slice(0, 9).map((a, i) => ({ id: IDS.area(i), title: a.name, description: a.fee === 0 ? "Free delivery" : `Delivery ${formatPula(a.fee)}` })),
+          { id: IDS.areaOther, title: "Somewhere else", description: "The shop will confirm the delivery fee" },
+        ],
+      },
+    ],
+  });
+}
+
+async function askAddress(ctx: Context) {
+  await setState(ctx, { step: "checkout_address" });
+  await ctx.reply({ type: "location_request", body: "📍 Share your location (tap the button), or type the delivery address." });
+}
+
+async function confirmCheckout(ctx: Context, customer: Customer) {
+  const co = ctx.conversation.state.checkout ?? {};
+  const lines = await ctx.repo.cart(ctx.business.id, customer.id);
+  const items = cartTotal(lines);
+  const fee = co.fulfilment === "delivery" ? co.fee : 0;
+  const how =
+    co.fulfilment === "collection"
+      ? "🏪 Collection from the shop"
+      : `🚚 Delivery${co.area ? ` to ${co.area}` : ""}${co.address ? `: ${co.address}` : co.lat ? " (location shared)" : ""}`;
+  await setState(ctx, { step: "checkout_confirm" });
+  await ctx.reply({
+    type: "buttons",
+    body: [
+      "🧾 *Please check your order*",
+      "",
+      ...lines.map((l) => `${fmtQty(l.qty)} × ${l.name} = ${formatPula(Math.round(l.qty * l.price))}`),
+      "",
+      how,
+      ...(co.fulfilment === "delivery" ? [fee === null || fee === undefined ? "Delivery fee: the shop will confirm" : `Delivery fee: ${fee === 0 ? "free" : formatPula(fee)}`] : []),
+      `*Total ${formatPula(items + (fee ?? 0))}*${co.fulfilment === "delivery" && (fee === null || fee === undefined) ? " + delivery" : ""}`,
+    ].join("\n"),
+    buttons: [
+      { id: IDS.place, title: "✅ Place order" },
+      { id: IDS.cancel, title: "❌ Not now" },
+    ],
+  });
+}
+
+async function placeOrder(ctx: Context, customer: Customer) {
+  const co: CheckoutState = ctx.conversation.state.checkout ?? {};
+  if (!co.fulfilment) return startCheckout(ctx, customer);
+  let order: OrderInfo;
+  try {
+    order = await ctx.repo.placeOrder({
+      businessId: ctx.business.id,
+      customerId: customer.id,
+      fulfilment: co.fulfilment,
+      area: co.area ?? null,
+      fee: co.fulfilment === "delivery" ? (co.fee ?? null) : 0,
+      address: co.address ?? null,
+      lat: co.lat ?? null,
+      lng: co.lng ?? null,
+    });
+  } catch (err) {
+    console.error("place order failed", err);
+    await ctx.reply({ type: "text", text: "Sorry, your order couldn't be placed just now. Please try again, or tap *Talk to a person*." });
+    return;
+  }
+  await clearFlow(ctx);
+  const pending = order.status === "pending_approval";
+  await ctx.reply({
+    type: "text",
+    text: pending
+      ? `🙏 Thank you! Your order *${order.orderNo}* (${formatPula(order.total)}) has been sent to *${ctx.business.name}*. We'll confirm it here shortly.`
+      : `✅ Thank you! Your order *${order.orderNo}* (${formatPula(order.total)}) is confirmed. We'll let you know when it's ready.`,
+  });
+
+  const lines = order.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`);
+  const where =
+    order.fulfilment === "collection"
+      ? "Collection"
+      : `Delivery${order.deliveryArea ? ` to ${order.deliveryArea}` : ""}${order.deliveryAddress ? `: ${order.deliveryAddress}` : ""}${order.deliveryFee ? ` (fee ${formatPula(order.deliveryFee)})` : order.deliveryArea === null || co.fee === null ? " (fee not set)" : ""}`;
+  await alertStaff(ctx, {
+    roles: ["owner", "manager"],
+    text: [
+      `🔔 *New order ${order.orderNo}*${pending ? "" : " (auto-confirmed)"}`,
+      `${customer.name} (+${ctx.message.from})`,
+      ...lines,
+      where,
+      `Total ${formatPula(order.total)}`,
+      ...(pending ? ["", `Reply *accept ${order.orderNo}* or *reject ${order.orderNo}*, or use the buttons.`] : []),
+    ].join("\n"),
+    buttons: pending
+      ? [
+          { id: `ord:acc:${order.id}`, title: "✅ Accept" },
+          { id: `ord:rej:${order.id}`, title: "❌ Reject" },
+        ]
+      : undefined,
+  });
+}
+
+async function showOrders(ctx: Context, customer: Customer) {
+  const orders = await ctx.repo.customerOrders(customer.id, 3);
+  if (orders.length === 0) {
+    await ctx.reply({ type: "buttons", body: "You haven't placed any orders yet.", buttons: [{ id: IDS.browse, title: "Browse products" }] });
+    return;
+  }
+  await ctx.reply({
+    type: "text",
+    text: ["📦 *Your recent orders*", "", ...orders.map((o) => `*${o.orderNo}* · ${formatPula(o.total)}\n${STATUS_LABEL[o.status]}${o.rejectReason ? ` (${o.rejectReason})` : ""}`)].join("\n"),
+  });
+}
+
+async function showAccount(ctx: Context, customer: Customer) {
+  const [{ balance }, invoices] = await Promise.all([
+    ctx.repo.customerBalance(customer.id),
+    ctx.repo.customerInvoices(customer.id, 3),
+  ]);
+  await ctx.reply({
+    type: "text",
+    text: [
+      `👤 *${customer.name}*`,
+      balance > 0 ? `You owe *${formatPula(balance)}*.` : balance < 0 ? `You have *${formatPula(-balance)}* credit with us.` : "Your account is fully paid. 🎉",
+      ...(invoices.length ? ["", "Recent invoices:", ...invoices.map((i) => `• ${i.invoiceNo}: ${formatPula(i.total)}`)] : []),
+      ...(balance > 0 ? ["", "Ask us for a statement any time."] : []),
+    ].join("\n"),
+  });
+}
+
+async function handoverToHuman(ctx: Context, customer: Customer, text: string, reason: string): Promise<void> {
+  await ctx.repo.updateConversation(ctx.conversation.id, { mode: "human", state: { ...ctx.conversation.state, step: undefined } });
+  await ctx.reply({ type: "text", text });
+  await alertStaff(ctx, {
+    roles: ["owner", "manager", "staff"],
+    text: `💬 *${customer.name}* (+${ctx.message.from}) ${reason}. Reply to them from the dashboard inbox.`,
+  });
+}
+
+// ───────────────────────── Main ─────────────────────────
+
+export async function handleStore(ctx: Context): Promise<void> {
+  const { repo, business, message } = ctx;
+  const state = ctx.conversation.state;
+  const c = message.content;
+
+  // Staff leaving test mode
+  if (c.kind === "text" && c.text.trim().toLowerCase() === "/office" && ctx.party.kind === "staff") {
+    await repo.updateConversation(ctx.conversation.id, { state: { ...state, staffTestingShop: false, step: undefined } });
+    await ctx.reply({ type: "text", text: "🗂️ Back in the back office. Send *help* to see what I can do." });
     return;
   }
 
-  const intent = parseStoreMessage(ctx);
-  switch (intent.kind) {
-    case "back_to_office":
-      if (ctx.party.kind === "staff") {
-        await repo.updateConversation(conversation.id, {
-          state: { ...conversation.state, staffTestingShop: false, step: undefined },
-        });
-        await ctx.reply({ type: "text", text: "🗂️ Back in the back office. Send *help* to see what I can do." });
-        return;
-      }
-      await sendMenu(ctx);
-      return;
+  const customer: Customer =
+    ctx.party.kind === "customer" ? ctx.party.customer : await repo.getOrCreateCustomer(business.id, message.from, ctx.party.user.name);
 
-    case "menu":
-      await sendMenu(ctx);
-      return;
-
-    case "browse": {
+  // 1. Buttons and list picks
+  if (c.kind === "button" || c.kind === "list") {
+    const id = c.id;
+    if (id === IDS.browse) {
       const categories = await repo.listCategories(business.id);
       if (categories.length > 0) {
         await ctx.reply({
           type: "list",
           body: "What are you looking for?",
           button: "Categories",
-          sections: [{ rows: categories.slice(0, 10).map((c) => ({ id: IDS.category(c.id), title: c.name })) }],
+          sections: [{ rows: categories.slice(0, 10).map((cat) => ({ id: IDS.category(cat.id), title: cat.name })) }],
         });
-        return;
+      } else {
+        await sendProductList(ctx, await repo.shopProducts(business.id), "Here's what we have. Tap a product to order:");
       }
-      await sendProducts(ctx, await repo.shopProducts(business.id), "Here's what we have:");
       return;
     }
-
-    case "category":
-      await sendProducts(ctx, await repo.shopProducts(business.id, intent.id), "Here's what we have:");
-      return;
-
-    case "ask_product": {
-      const matches = await repo.matchProducts(business.id, intent.query, { shopOnly: true });
-      if (matches.length === 0) {
-        await ctx.reply({
-          type: "buttons",
-          body: `Sorry, I couldn't find "${intent.query}" in our catalogue. Our team can check for you.`,
-          buttons: [
-            { id: IDS.human, title: "Talk to a person" },
-            { id: IDS.browse, title: "Browse products" },
-          ],
-        });
-        return;
+    if (id.startsWith("cat:")) return sendProductList(ctx, await repo.shopProducts(business.id, id.slice(4)), "Tap a product to order:");
+    if (id.startsWith("prod:") || id.startsWith("add:")) {
+      const p = await repo.productById(business.id, id.slice(id.indexOf(":") + 1));
+      if (!p) return sendMenu(ctx, "Sorry, that product isn't available any more.");
+      if (state.step === "pick_product" && state.pendingQty) {
+        await addToCart(ctx, customer, p, state.pendingQty);
+        await clearFlow(ctx);
+        return showCart(ctx, customer, `Added ${fmtQty(state.pendingQty)} × ${p.name}.`);
       }
-      const lines = matches.map((m) =>
-        productLine({ id: m.id, name: m.name, unit: m.unit, price: m.price, available: m.trackStock ? m.available : 1 }),
-      );
-      await ctx.reply({
-        type: "buttons",
-        body: lines.join("\n"),
-        buttons: [
-          { id: IDS.quote, title: "Request a quote" },
-          { id: IDS.human, title: "Talk to a person" },
-        ],
-      });
-      return;
+      return askQuantity(ctx, p);
     }
-
-    case "quote":
-      await repo.updateConversation(conversation.id, {
-        state: { ...conversation.state, step: "awaiting_quote_items" },
-      });
-      await ctx.reply({
+    if (id === IDS.cart) return showCart(ctx, customer);
+    if (id === IDS.emptyCart) {
+      for (const l of await repo.cart(business.id, customer.id)) await repo.cartSet(business.id, customer.id, l.productId, 0);
+      await clearFlow(ctx);
+      return showCart(ctx, customer, "Done, your cart is empty.");
+    }
+    if (id === IDS.checkout) return startCheckout(ctx, customer);
+    if (id === IDS.collection) return chooseCollection(ctx, customer);
+    if (id === IDS.delivery) return chooseDelivery(ctx, customer);
+    if (id.startsWith("area:")) {
+      const { deliveryAreas } = await repo.shopSettings(business.id);
+      const area = id === IDS.areaOther ? null : deliveryAreas[Number(id.slice(5))];
+      await setState(ctx, { checkout: { ...state.checkout, fulfilment: "delivery", area: area?.name ?? null, fee: area ? area.fee : null } });
+      return askAddress(ctx);
+    }
+    if (id === IDS.place) return placeOrder(ctx, customer);
+    if (id === IDS.cancel) {
+      await clearFlow(ctx);
+      return ctx.reply({ type: "text", text: "No problem, your cart is saved. Type *cart* when you're ready." });
+    }
+    if (id === IDS.quote) {
+      await setState(ctx, { step: "awaiting_quote_items" });
+      return ctx.reply({
         type: "text",
-        text:
-          "📝 Please send the list of items and quantities you need in one message, for example:\n\n" +
-          "_50 bags cement 42.5_\n_20 rebar 12mm_\n_delivery to Tlokweng_",
+        text: "📝 Please send the list of items and quantities you need in one message, for example:\n\n_50 bags cement 42.5_\n_20 rebar 12mm_\n_delivery to Tlokweng_",
       });
-      return;
-
-    case "human":
-      await handoverToHuman(
-        ctx,
-        `👤 A member of the *${business.name}* team will reply to you here shortly.`,
-      );
-      return;
-
-    case "other":
-      await sendMenu(ctx, "Sorry, I didn't quite get that 🙏");
+    }
+    if (id === IDS.human) return handoverToHuman(ctx, customer, `👤 A member of the *${business.name}* team will reply to you here shortly.`, "asked to talk to a person");
+    if (id === IDS.orders) return showOrders(ctx, customer);
+    if (id === IDS.account) return showAccount(ctx, customer);
+    return sendMenu(ctx);
   }
-}
 
-async function sendProducts(ctx: Context, products: ShopProduct[], intro: string): Promise<void> {
-  if (products.length === 0) {
-    await ctx.reply({ type: "text", text: "There are no products in this section right now." });
-    return;
+  // 2. A shared location while we're waiting for the delivery address
+  if (c.kind === "location") {
+    if (state.step === "checkout_address") {
+      await setState(ctx, { checkout: { ...state.checkout, lat: c.lat, lng: c.lng, address: c.address ?? c.name ?? null } });
+      return confirmCheckout(ctx, customer);
+    }
+    return sendMenu(ctx);
   }
-  const shown = products.slice(0, 10);
-  const more = products.length > shown.length ? `\n…and ${products.length - shown.length} more.` : "";
-  await ctx.reply({
-    type: "buttons",
-    body: `${intro}\n\n${shown.map(productLine).join("\n")}${more}`,
-    buttons: [
-      { id: IDS.quote, title: "Request a quote" },
-      { id: IDS.human, title: "Talk to a person" },
-    ],
-  });
+
+  if (c.kind !== "text") return sendMenu(ctx);
+  const text = c.text.trim();
+
+  // 3. Answers to a question we asked
+  if (state.step === "awaiting_quote_items") {
+    return handoverToHuman(ctx, customer, `Thank you! 📝 We've sent your list to the *${business.name}* team. They'll reply here with a quotation shortly.`, `asked for a quotation: “${text.slice(0, 200)}”`);
+  }
+  if (state.step === "awaiting_qty" && state.productId) {
+    const qty = Number(text.replace(/[^\d.]/g, ""));
+    if (/^\s*[\d.,]+\s*(bags?|pcs|units|x)?\s*$/i.test(text) && qty > 0) {
+      const p = await repo.productById(business.id, state.productId);
+      if (p) {
+        await addToCart(ctx, customer, p, qty);
+        await clearFlow(ctx);
+        return showCart(ctx, customer, `Added ${fmtQty(qty)} × ${p.name}.`);
+      }
+    }
+  }
+  if (state.step === "checkout_address" && !parseStoreText(text)) {
+    await setState(ctx, { checkout: { ...state.checkout, address: text.slice(0, 300) } });
+    return confirmCheckout(ctx, customer);
+  }
+
+  // 4. Free text
+  const it = await understand(ctx, text);
+  switch (it.intent) {
+    case "greeting":
+      return sendMenu(ctx);
+    case "thanks":
+      return ctx.reply({ type: "text", text: `You're welcome! 🙏 *${business.name}*` });
+    case "browse":
+      return handleStore({ ...ctx, message: { ...message, content: { kind: "button", id: IDS.browse, title: "Browse products" } } });
+    case "view_cart":
+      return showCart(ctx, customer);
+    case "checkout":
+      return startCheckout(ctx, customer, it);
+    case "order_status":
+      return showOrders(ctx, customer);
+    case "my_account":
+      return showAccount(ctx, customer);
+    case "request_quote":
+      return handleStore({ ...ctx, message: { ...message, content: { kind: "button", id: IDS.quote, title: "Request a quote" } } });
+    case "talk_to_human":
+      return handoverToHuman(ctx, customer, `👤 A member of the *${business.name}* team will reply to you here shortly.`, "asked to talk to a person");
+
+    case "remove_from_cart": {
+      const lines = await repo.cart(business.id, customer.id);
+      const removed = lines.filter((l) => it.items.some((i) => l.name.toLowerCase().includes(i.product.toLowerCase()) || i.product.toLowerCase().includes(l.name.toLowerCase())));
+      for (const l of removed) await repo.cartSet(business.id, customer.id, l.productId, 0);
+      return showCart(ctx, customer, removed.length ? `Removed ${removed.map((l) => l.name).join(", ")}.` : "I couldn't find that in your cart.");
+    }
+
+    case "add_to_cart":
+    case "product_question": {
+      if (it.items.length === 0) return sendMenu(ctx, "What would you like? Type a product name, or browse:");
+      const added: string[] = [];
+      for (const item of it.items.slice(0, 5)) {
+        const matches = await repo.matchProducts(business.id, item.product, { shopOnly: true });
+        const one = clearWinner(item.product, matches);
+
+        if (matches.length === 0) {
+          await ctx.reply({
+            type: "buttons",
+            body: `Sorry, I couldn't find "${item.product}" in our catalogue. Our team can check for you.`,
+            buttons: [
+              { id: IDS.human, title: "Talk to a person" },
+              { id: IDS.browse, title: "Browse products" },
+            ],
+          });
+          continue;
+        }
+        if (it.intent === "add_to_cart" && one && item.qty) {
+          await addToCart(ctx, customer, one, item.qty);
+          added.push(`${fmtQty(item.qty)} × ${one.name}`);
+          continue;
+        }
+        if (it.intent === "add_to_cart" && one) return askQuantity(ctx, one);
+        if (one) {
+          await ctx.reply({
+            type: "buttons",
+            body: productLine({ id: one.id, name: one.name, unit: one.unit, price: one.price, available: one.trackStock ? one.available : 1 }),
+            buttons: [
+              { id: `add:${one.id}`, title: "🛒 Add to cart" },
+              { id: IDS.browse, title: "Browse products" },
+              { id: IDS.human, title: "Talk to a person" },
+            ],
+          });
+          continue;
+        }
+        // several matches: let them choose
+        if (it.intent === "add_to_cart" && item.qty) await setState(ctx, { step: "pick_product", pendingQty: item.qty });
+        await sendProductList(
+          ctx,
+          matches.map((m) => ({ id: m.id, name: m.name, unit: m.unit, price: m.price, available: m.trackStock ? m.available : 1 })),
+          `Which *${item.product}* would you like?`,
+        );
+        return;
+      }
+      if (added.length) return showCart(ctx, customer, `Added ${added.join(", ")}.`);
+      return;
+    }
+
+    case "unclear":
+      return it.reply ? ctx.reply({ type: "text", text: it.reply }) : sendMenu(ctx, "Sorry, I didn't quite get that 🙏");
+  }
 }

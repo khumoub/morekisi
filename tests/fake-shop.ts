@@ -1,7 +1,7 @@
 import { handleInbound } from "@/lib/engine/handle";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { JsonRequest, LlmProvider, TextRequest } from "@/lib/ai/provider";
-import type { Conversation, CustomerMatch, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { Conversation, CustomerMatch, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InboundContent, InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 
@@ -25,7 +25,7 @@ export class FakeAI implements LlmProvider {
     public script: Record<string, Partial<Interpretation> | Error> = {},
     public answer = "Cement was your best seller this month.",
   ) {}
-  async json(req: JsonRequest) {
+  async json(req: JsonRequest): Promise<unknown> {
     this.jsonCalls.push(req);
     const message = req.input.split("New message from staff:\n")[1] ?? "";
     const entry = this.script[message];
@@ -51,7 +51,7 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[] } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -64,6 +64,11 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date } = {}) {
   const createdCustomers: string[] = [];
   const quotes: { id: string; quoteNo: string; status: string; customerId: string | null; customerName: string | null; validUntil: string; items: { productId: string; qty: number; unitPrice: number }[] }[] = [];
   let clock = opts.now ?? new Date("2026-11-11T10:00:00Z");
+  const carts = new Map<string, Map<string, number>>();
+  const orders: OrderInfo[] = [];
+  const approvals: { id: string; businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; reason: string; status: string }[] = [];
+  const cashUps: { cash: number; card: number; mobile: number; date: string }[] = [];
+  const lastInbound = new Map<string, string>();
 
   const products: Product[] = [
     { id: "p1", name: "Cement 42.5N 50kg", unit: "bag", price: 9500, onHand: 54, available: 54, reorderLevel: 50, trackStock: true, showInShop: true },
@@ -105,6 +110,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date } = {}) {
     },
     async updateConversation(id, patch) {
       const conv = [...conversations.values()].find((c) => c.id === id)!;
+      if (patch.inbound) lastInbound.set(id, clock.toISOString());
       if (patch.mode) conv.mode = patch.mode;
       if (patch.state) conv.state = patch.state;
     },
@@ -136,7 +142,19 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date } = {}) {
       return [];
     },
     async shopSettings() {
-      return { vatRegistered: true, vatRateBp: 1400, pricesIncludeVat: true, maxDiscountBp: 1000, timezone: "Africa/Gaborone" };
+      return {
+        vatRegistered: true,
+        vatRateBp: 1400,
+        pricesIncludeVat: true,
+        maxDiscountBp: 1000,
+        timezone: "Africa/Gaborone",
+        creditApprovalLimit: 500000,
+        requireOrderApproval: opts.requireOrderApproval ?? true,
+        deliveryAreas: opts.deliveryAreas ?? [
+          { name: "Tlokweng", fee: 15000 },
+          { name: "Block 8", fee: 0 },
+        ],
+      };
     },
     async matchCustomers(_b, q): Promise<CustomerMatch[]> {
       const ws = words(q);
@@ -151,8 +169,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date } = {}) {
       return { id: c.id, name };
     },
     async customerBalance(id) {
-      const c = customers.find((x) => x.id === id)!;
-      return { balance: c.balance, creditLimit: c.creditLimit };
+      const c = customers.find((x) => x.id === id);
+      return { balance: c?.balance ?? 0, creditLimit: c?.creditLimit ?? 0 };
     },
     async topDebtors() {
       return customers.filter((c) => c.balance > 0).map((c) => ({ name: c.name, balance: c.balance, oldestUnpaid: null }));
@@ -249,6 +267,136 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date } = {}) {
       q.status = "accepted";
       return repo.createSale({ businessId: "b1", userId, customerId: q.customerId, method, items: q.items });
     },
+    async productById(_b, id) {
+      const p = products.find((x) => x.id === id);
+      return p ? { id: p.id, name: p.name, unit: p.unit, price: p.price, onHand: p.onHand, available: p.available, reorderLevel: p.reorderLevel, trackStock: p.trackStock } : null;
+    },
+    async cart(_b, customerId) {
+      const c = carts.get(customerId) ?? new Map();
+      return [...c.entries()].map(([productId, qty]) => {
+        const p = products.find((x) => x.id === productId)!;
+        return { productId, name: p.name, unit: p.unit, price: p.price, qty, available: p.available, trackStock: p.trackStock };
+      });
+    },
+    async cartSet(_b, customerId, productId, qty) {
+      const c = carts.get(customerId) ?? new Map<string, number>();
+      if (qty <= 0) c.delete(productId);
+      else c.set(productId, qty);
+      carts.set(customerId, c);
+    },
+    async placeOrder(input) {
+      const lines = await repo.cart("b1", input.customerId);
+      if (lines.length === 0) throw new Error("cart is empty");
+      const items = lines.map((l) => ({ description: l.name, qty: l.qty, unitPrice: l.price, lineTotal: Math.round(l.qty * l.price) }));
+      const itemsTotal = items.reduce((t, i) => t + i.lineTotal, 0);
+      const fee = input.fulfilment === "delivery" ? (input.fee ?? 0) : 0;
+      const wa = [...waCustomers.entries()].find(([, c]) => c.id === input.customerId)?.[0] ?? null;
+      const order: OrderInfo = {
+        id: `o${orders.length + 1}`,
+        orderNo: `ORD-${String(orders.length + 1).padStart(5, "0")}`,
+        status: (opts.requireOrderApproval ?? true) ? "pending_approval" : "confirmed",
+        fulfilment: input.fulfilment,
+        deliveryArea: input.area,
+        deliveryAddress: input.address,
+        deliveryFee: fee,
+        itemsTotal,
+        total: itemsTotal + fee,
+        customerId: input.customerId,
+        customerName: waCustomers.get(wa ?? "")?.name ?? customers.find((c) => c.id === input.customerId)?.name ?? "Customer",
+        customerWaId: wa,
+        createdAt: clock.toISOString(),
+        rejectReason: null,
+        saleId: null,
+        items,
+      };
+      (order as OrderInfo & { productIds: string[] }).productIds = lines.map((l) => l.productId);
+      orders.push(order);
+      carts.delete(input.customerId);
+      return structuredClone(order);
+    },
+    async customerOrders(customerId) {
+      return orders.filter((o) => o.customerId === customerId).reverse();
+    },
+    async customerInvoices() {
+      return [{ id: "s1", invoiceNo: "INV-00001", total: 250000, createdAt: clock.toISOString(), method: "credit" }];
+    },
+    async findOrder(_b, orderNo) {
+      return orders.find((o) => o.orderNo === orderNo) ?? null;
+    },
+    async orderById(id) {
+      return orders.find((o) => o.id === id) ?? null;
+    },
+    async openOrders() {
+      return orders.filter((o) => ["pending_approval", "confirmed", "ready", "out_for_delivery"].includes(o.status));
+    },
+    async approveOrder(id, _u, fee) {
+      const o = orders.find((x) => x.id === id)!;
+      if (o.status !== "pending_approval") throw new Error("order not found or not waiting for approval");
+      o.status = "confirmed";
+      if (fee !== null) o.deliveryFee = fee;
+      o.total = o.itemsTotal + o.deliveryFee;
+      return o;
+    },
+    async rejectOrder(id, _u, reason) {
+      const o = orders.find((x) => x.id === id)!;
+      if (o.status !== "pending_approval") throw new Error("order not found or not waiting for approval");
+      o.status = "rejected";
+      o.rejectReason = reason;
+      return o;
+    },
+    async setOrderStatus(id, status) {
+      const o = orders.find((x) => x.id === id)!;
+      if (!["confirmed", "ready", "out_for_delivery"].includes(o.status)) throw new Error("order not found or not active");
+      o.status = status;
+      return o;
+    },
+    async completeOrder(id, userId, method) {
+      const o = orders.find((x) => x.id === id)! as OrderInfo & { productIds: string[] };
+      if (!["confirmed", "ready", "out_for_delivery"].includes(o.status)) throw new Error("order not found or not active");
+      const sale = await repo.createSale({
+        businessId: "b1",
+        userId,
+        customerId: o.customerId,
+        method,
+        items: o.items.map((i, n) => ({ productId: o.productIds[n], qty: i.qty, unitPrice: i.unitPrice })),
+      });
+      o.status = "completed";
+      o.saleId = sale.id;
+      return sale;
+    },
+    async staffToAlert(_b, roles) {
+      return Object.entries(staff)
+        .filter(([, u]) => roles.includes(u.role))
+        .map(([phone, u]) => ({ userId: u.id, name: u.name, role: u.role, waId: phone.slice(1), lastInboundAt: lastInbound.get(`conv-${phone.slice(1)}`) ?? null }));
+    },
+    async staffById(userId) {
+      const e = Object.entries(staff).find(([, u]) => u.id === userId);
+      return e ? { userId, name: e[1].name, role: e[1].role, waId: e[0].slice(1), lastInboundAt: lastInbound.get(`conv-${e[0].slice(1)}`) ?? null } : null;
+    },
+    async conversationFor(_b, waId) {
+      if (!conversations.has(waId)) conversations.set(waId, { id: `conv-${waId}`, mode: "bot", state: {} });
+      const c = conversations.get(waId)!;
+      return { id: c.id, lastInboundAt: lastInbound.get(c.id) ?? null, mode: c.mode };
+    },
+    async createApproval(input) {
+      const a = { id: `a${approvals.length + 1}`, status: "pending", ...input };
+      approvals.push(a);
+      return { id: a.id };
+    },
+    async getApproval(id) {
+      return approvals.find((a) => a.id === id) ?? null;
+    },
+    async decideApproval(id, _u, approved) {
+      const a = approvals.find((x) => x.id === id);
+      if (!a || a.status !== "pending") return false;
+      a.status = approved ? "approved" : "rejected";
+      return true;
+    },
+    async submitCashUp(input) {
+      cashUps.push({ cash: input.cash, card: input.card, mobile: input.mobile, date: input.date });
+      const expectedCash = 300000, expectedCard = 0, expectedMobile = 50000;
+      return { expectedCash, expectedCard, expectedMobile, difference: input.cash + input.card + input.mobile - (expectedCash + expectedCard + expectedMobile) };
+    },
     async salesSummary() {
       return { count: 12, revenue: 1840000, vat: 225965, grossProfit: 312000, creditSales: 250000 };
     },
@@ -290,5 +438,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date } = {}) {
   const last = () => sent.at(-1)!.msg;
   const advance = (minutes: number) => (clock = new Date(clock.getTime() + minutes * 60_000));
 
-  return { repo, sent, files, say, tap, pick, last, lastText, textOf, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, advance };
+  const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
+  const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, advance };
 }

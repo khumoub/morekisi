@@ -1,5 +1,6 @@
 import type { Interpretation } from "@/lib/ai/intent";
 import type { Context, PaymentMethod, ProductMatch } from "@/lib/engine/types";
+import { clearWinner } from "@/lib/engine/matching";
 import { parsePula } from "@/lib/money";
 import { renderInvoicePdf, type InvoiceData } from "@/lib/pdf/invoice";
 import { fmtQty, formatPula, grandTotal, lineTotal, METHOD_LABEL, vatIncluded } from "./format";
@@ -157,9 +158,9 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
       const line = draft.lines[i];
       if (line.product) continue;
       const matches = await repo.matchProducts(business.id, line.text);
-      const exact = matches.find((m) => m.name.toLowerCase() === line.text.toLowerCase());
-      if (exact || matches.length === 1) {
-        line.product = toResolved(exact ?? matches[0]);
+      const winner = clearWinner(line.text, matches);
+      if (winner) {
+        line.product = toResolved(winner);
         continue;
       }
       if (matches.length === 0) {

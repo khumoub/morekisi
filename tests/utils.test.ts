@@ -5,6 +5,7 @@ import { toE164, toWaId } from "@/lib/phone";
 import { verifySignature } from "@/lib/whatsapp/signature";
 import { buildPayload, fit } from "@/lib/whatsapp/outbound";
 import { parseWebhook } from "@/lib/whatsapp/inbound";
+import { clearWinner } from "@/lib/engine/matching";
 import { formatDeliveryAreas, parseDeliveryAreas } from "@/lib/delivery-areas";
 
 describe("money", () => {
@@ -142,5 +143,22 @@ describe("delivery areas", () => {
     const text = formatDeliveryAreas([{ name: "Tlokweng", fee: 15000 }, { name: "Block 8", fee: 0 }]);
     expect(text).toBe("Tlokweng = 150.00\nBlock 8 = free");
     expect(parseDeliveryAreas(text).areas).toEqual([{ name: "Tlokweng", fee: 15000 }, { name: "Block 8", fee: 0 }]);
+  });
+});
+
+
+describe("picking a clear product match", () => {
+  const items = [{ name: "Rebar Y10 6m" }, { name: "Rebar Y12 6m" }, { name: "Cement 42.5N 50kg" }, { name: "Cement 32.5N 50kg" }];
+  it("uses the words to break ties", () => {
+    expect(clearWinner("rebar y10", items.slice(0, 2))?.name).toBe("Rebar Y10 6m");
+    expect(clearWinner("cement 42.5", items.slice(2))?.name).toBe("Cement 42.5N 50kg");
+  });
+  it("still asks when the words don't decide", () => {
+    expect(clearWinner("rebar", items.slice(0, 2))).toBeNull();
+    expect(clearWinner("cement", items.slice(2))).toBeNull();
+  });
+  it("exact names and single candidates win", () => {
+    expect(clearWinner("cement 32.5n 50kg", items.slice(2))?.name).toBe("Cement 32.5N 50kg");
+    expect(clearWinner("anything", [items[0]])?.name).toBe("Rebar Y10 6m");
   });
 });

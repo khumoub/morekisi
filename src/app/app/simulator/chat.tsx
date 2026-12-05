@@ -14,7 +14,7 @@ const SUGGESTIONS: Record<SimSender, string[]> = {
     "sales today",
     "help",
   ],
-  customer: ["hi", "do you have cement?", "price of IBR sheets", "I want to talk to someone"],
+  customer: ["hi", "do you have cement?", "add 10 bags cement 42.5", "add 2 rebar", "my cart", "checkout", "where is my order", "my balance", "I want to talk to someone"],
 };
 
 /** WhatsApp formatting: *bold*, _italic_, line breaks. */

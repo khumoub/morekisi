@@ -79,15 +79,19 @@ describe("storefront", () => {
   it("browses the catalogue", async () => {
     const shop = fakeShop();
     await shop.tap(CUSTOMER, "store:browse", "Browse products");
-    expect(shop.lastText()).toContain("Cement 42.5N 50kg");
-    expect(shop.lastText()).not.toContain("Delivery");
+    const list = shop.last();
+    expect(list.type).toBe("list");
+    const titles = list.type === "list" ? list.sections.flatMap((x) => x.rows.map((r) => r.title)) : [];
+    expect(titles).toContain("Cement 42.5N 50kg");
+    expect(titles).not.toContain("Delivery");
   });
 
   it("collects a quote request and hands over to a person, who then owns the chat", async () => {
     const shop = fakeShop();
     await shop.tap(CUSTOMER, "store:quote", "Request a quote");
     await shop.say(CUSTOMER, "50 cement, 20 rebar 12mm, delivery Tlokweng");
-    expect(shop.lastText()).toContain("reply here with a quotation");
+    expect(shop.sentTo(CUSTOMER).at(-1)).toContain("reply here with a quotation");
+    expect(shop.lastText()).toContain("asked for a quotation"); // staff were alerted
     expect(shop.conversations.get(CUSTOMER)?.mode).toBe("human");
     const before = shop.sent.length;
     expect((await shop.say(CUSTOMER, "hello?")).outcome).toBe("human_mode");

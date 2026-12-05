@@ -69,6 +69,18 @@ export async function handleInbound(deps: EngineDeps, message: InboundMessage): 
         result.messageId,
       );
     },
+    sendTo: async (waId, msg) => {
+      const conv = await repo.conversationFor(business.id, waId);
+      const result = await messenger.send(waId, msg);
+      await repo.logOutbound(business.id, conv.id, waId, msg, result.messageId);
+      return result.ok;
+    },
+    sendFileTo: async (waId, file, caption) => {
+      const conv = await repo.conversationFor(business.id, waId);
+      const result = await messenger.sendFile(waId, file, caption);
+      await repo.logOutbound(business.id, conv.id, waId, { type: "document", link: result.url ?? "", filename: file.filename, caption }, result.messageId);
+      return result.ok;
+    },
   };
 
   const asShop = party.kind === "customer" || conversation.state.staffTestingShop === true;

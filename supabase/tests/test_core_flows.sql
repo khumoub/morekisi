@@ -91,7 +91,7 @@ do $$
 declare o orders; s sales;
 begin
   o := place_order('10000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002',
-                   'delivery', 'Plot 123, Tlokweng');
+                   'delivery', p_address => 'Plot 123, Tlokweng');
   perform pg_temp.eq(o.order_no, 'ORD-00001', 'order number');
   perform pg_temp.eq(o.status, 'pending_approval'::order_status, 'order waits for approval');
   perform pg_temp.eq(o.total, 285000::bigint, 'order total 30 × P95');

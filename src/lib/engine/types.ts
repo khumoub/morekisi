@@ -32,8 +32,24 @@ export type Party = { kind: "staff"; user: StaffUser } | { kind: "customer"; cus
 export interface ConversationState {
   /** Staff can test the storefront from their own phone with "/shop". */
   staffTestingShop?: boolean;
-  /** Current storefront step, e.g. "awaiting_quote_items". */
+  /** Current storefront step, e.g. "awaiting_quote_items", "awaiting_qty", "checkout_area". */
   step?: string;
+  /** Product the customer tapped, waiting for a quantity. */
+  productId?: string;
+  /** Quantity said before the product was clear ("10 cement" with two cements). */
+  pendingQty?: number;
+  /** Checkout answers collected so far. */
+  checkout?: CheckoutState;
+}
+
+export interface CheckoutState {
+  fulfilment?: "delivery" | "collection";
+  area?: string | null;
+  /** thebe; null = area not on the list, staff will set the fee */
+  fee?: number | null;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
 }
 
 export interface Conversation {
@@ -74,6 +90,47 @@ export interface ShopSettings {
   pricesIncludeVat: boolean;
   maxDiscountBp: number;
   timezone: string;
+  creditApprovalLimit: number;
+  requireOrderApproval: boolean;
+  deliveryAreas: { name: string; fee: number }[];
+}
+
+export interface CartLine {
+  productId: string;
+  name: string;
+  unit: string;
+  price: number;
+  qty: number;
+  available: number;
+  trackStock: boolean;
+}
+
+export interface OrderInfo {
+  id: string;
+  orderNo: string;
+  status: "pending_approval" | "confirmed" | "ready" | "out_for_delivery" | "completed" | "rejected" | "cancelled";
+  fulfilment: "delivery" | "collection";
+  deliveryArea: string | null;
+  deliveryAddress: string | null;
+  deliveryFee: number;
+  itemsTotal: number;
+  total: number;
+  customerId: string;
+  customerName: string;
+  customerWaId: string | null;
+  createdAt: string;
+  rejectReason: string | null;
+  saleId: string | null;
+  items: { description: string; qty: number; unitPrice: number; lineTotal: number }[];
+}
+
+/** A staff member to alert, with when they last messaged (for WhatsApp's 24-hour window). */
+export interface StaffContact {
+  userId: string;
+  name: string;
+  role: Role;
+  waId: string;
+  lastInboundAt: string | null;
 }
 
 export interface CustomerMatch {
@@ -199,6 +256,42 @@ export interface Repo {
   findQuote(businessId: string, quoteNo: string): Promise<QuoteSummary | null>;
   convertQuote(input: { quoteId: string; userId: string; method: PaymentMethod }): Promise<{ id: string; invoiceNo: string; total: number }>;
 
+  // Customers ordering
+  productById(businessId: string, productId: string): Promise<ProductMatch | null>;
+  cart(businessId: string, customerId: string): Promise<CartLine[]>;
+  cartSet(businessId: string, customerId: string, productId: string, qty: number): Promise<void>;
+  placeOrder(input: {
+    businessId: string;
+    customerId: string;
+    fulfilment: "delivery" | "collection";
+    area: string | null;
+    fee: number | null;
+    address: string | null;
+    lat: number | null;
+    lng: number | null;
+  }): Promise<OrderInfo>;
+  customerOrders(customerId: string, limit: number): Promise<OrderInfo[]>;
+  customerInvoices(customerId: string, limit: number): Promise<{ id: string; invoiceNo: string; total: number; createdAt: string; method: string }[]>;
+
+  // Orders (staff side)
+  findOrder(businessId: string, orderNo: string): Promise<OrderInfo | null>;
+  orderById(orderId: string): Promise<OrderInfo | null>;
+  openOrders(businessId: string): Promise<OrderInfo[]>;
+  approveOrder(orderId: string, userId: string, deliveryFee: number | null): Promise<OrderInfo>;
+  rejectOrder(orderId: string, userId: string, reason: string): Promise<OrderInfo>;
+  setOrderStatus(orderId: string, status: "ready" | "out_for_delivery" | "cancelled"): Promise<OrderInfo>;
+  completeOrder(orderId: string, userId: string, method: PaymentMethod): Promise<{ id: string; invoiceNo: string; total: number }>;
+
+  // Alerts and approvals
+  staffToAlert(businessId: string, roles: Role[]): Promise<StaffContact[]>;
+  /** Conversation of any contact of the shop (created if needed), for logging messages sent to them. */
+  conversationFor(businessId: string, waId: string): Promise<{ id: string; lastInboundAt: string | null; mode: "bot" | "human" }>;
+  createApproval(input: { businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; reason: string }): Promise<{ id: string }>;
+  getApproval(approvalId: string): Promise<{ id: string; businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; status: string } | null>;
+  decideApproval(approvalId: string, userId: string, approved: boolean): Promise<boolean>;
+  staffById(userId: string): Promise<StaffContact | null>;
+  submitCashUp(input: { businessId: string; userId: string; date: string; cash: number; card: number; mobile: number; notes: string | null }): Promise<{ expectedCash: number; expectedCard: number; expectedMobile: number; difference: number }>;
+
   // Reports (read-only)
   salesSummary(businessId: string, from: Date, to: Date): Promise<SalesSummary>;
   topProducts(businessId: string, from: Date, to: Date, limit: number): Promise<{ name: string; qty: number; revenue: number }[]>;
@@ -231,4 +324,8 @@ export interface Context {
   reply: (msg: OutboundMessage) => Promise<void>;
   /** Sends a file (e.g. invoice PDF) to the person who wrote, and logs it. */
   replyFile: (file: OutboundFile, caption?: string) => Promise<void>;
+  /** Sends to someone else in this shop's WhatsApp (a customer or staff member), and logs it in their chat. */
+  sendTo: (waId: string, msg: OutboundMessage) => Promise<boolean>;
+  /** Sends a file to someone else, and logs it. */
+  sendFileTo: (waId: string, file: OutboundFile, caption?: string) => Promise<boolean>;
 }

@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { contentText, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
-import type { Conversation, ConversationState, Party, ProductMatch, Repo } from "@/lib/engine/types";
+import type { Conversation, ConversationState, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 
 const UNIQUE_VIOLATION = "23505";
@@ -21,9 +21,57 @@ function outboundText(msg: OutboundMessage): string {
       return msg.body;
     case "document":
       return `[document ${msg.filename}]`;
-    case "template":
-      return `[template ${msg.name}]`;
+    case "template": {
+      const params = (msg.components ?? []).flatMap((c) => c.parameters.map((p) => p.text));
+      return `[template ${msg.name}] ${params.join(" | ")}`.trim();
+    }
   }
+}
+
+const ORDER_SELECT =
+  "id, order_no, status, fulfilment, delivery_area, delivery_address, delivery_fee, items_total, total, customer_id, created_at, reject_reason, sale_id, customers(name, wa_id), order_items(description, qty, unit_price, line_total, id)";
+
+interface OrderRow {
+  id: string;
+  order_no: string;
+  status: OrderInfo["status"];
+  fulfilment: OrderInfo["fulfilment"];
+  delivery_area: string | null;
+  delivery_address: string | null;
+  delivery_fee: number;
+  items_total: number;
+  total: number;
+  customer_id: string;
+  created_at: string;
+  reject_reason: string | null;
+  sale_id: string | null;
+  customers: unknown;
+  order_items: unknown;
+}
+
+function toOrder(r: OrderRow): OrderInfo {
+  const c = r.customers as { name: string; wa_id: string | null } | null;
+  const items = (r.order_items as { description: string; qty: number; unit_price: number; line_total: number; id: number }[])
+    .sort((a, b) => a.id - b.id)
+    .map((i) => ({ description: i.description, qty: Number(i.qty), unitPrice: Number(i.unit_price), lineTotal: Number(i.line_total) }));
+  return {
+    id: r.id,
+    orderNo: r.order_no,
+    status: r.status,
+    fulfilment: r.fulfilment,
+    deliveryArea: r.delivery_area,
+    deliveryAddress: r.delivery_address,
+    deliveryFee: Number(r.delivery_fee),
+    itemsTotal: Number(r.items_total),
+    total: Number(r.total),
+    customerId: r.customer_id,
+    customerName: c?.name ?? "Customer",
+    customerWaId: c?.wa_id ?? null,
+    createdAt: r.created_at,
+    rejectReason: r.reject_reason,
+    saleId: r.sale_id,
+    items,
+  };
 }
 
 /** The engine's Repo, backed by Supabase with the service-role client. */
@@ -289,7 +337,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
     async shopSettings(businessId) {
       const { data, error } = await db
         .from("businesses")
-        .select("vat_registered, vat_rate_bp, prices_include_vat, max_discount_bp, timezone")
+        .select("vat_registered, vat_rate_bp, prices_include_vat, max_discount_bp, timezone, credit_approval_limit, require_order_approval, delivery_areas")
         .eq("id", businessId)
         .single();
       if (error) fail("shopSettings", error);
@@ -299,6 +347,9 @@ export function supabaseRepo(db: SupabaseClient): Repo {
         pricesIncludeVat: data.prices_include_vat,
         maxDiscountBp: data.max_discount_bp,
         timezone: data.timezone,
+        creditApprovalLimit: Number(data.credit_approval_limit),
+        requireOrderApproval: data.require_order_approval,
+        deliveryAreas: ((data.delivery_areas ?? []) as { name: string; fee: number }[]).map((a) => ({ name: a.name, fee: Number(a.fee) })),
       };
     },
 
@@ -499,6 +550,216 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       if (error) fail("convertQuote", error);
       const sale = data as { id: string; invoice_no: string; total: number };
       return { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) };
+    },
+
+    async productById(businessId, productId) {
+      const [{ data: p }, { data: st }] = await Promise.all([
+        db.from("products").select("id, name, unit, sell_price, track_stock").eq("business_id", businessId).eq("id", productId).eq("active", true).maybeSingle(),
+        db.from("product_stock").select("on_hand, available, reorder_level").eq("product_id", productId).maybeSingle(),
+      ]);
+      if (!p) return null;
+      return {
+        id: p.id,
+        name: p.name,
+        unit: p.unit,
+        price: Number(p.sell_price),
+        onHand: Number(st?.on_hand ?? 0),
+        available: Number(st?.available ?? 0),
+        reorderLevel: Number(st?.reorder_level ?? 0),
+        trackStock: p.track_stock,
+      };
+    },
+
+    async cart(businessId, customerId) {
+      const { data: cart } = await db.from("carts").select("id").eq("business_id", businessId).eq("customer_id", customerId).maybeSingle();
+      if (!cart) return [];
+      const { data, error } = await db.from("cart_items").select("qty, product_id, products(name, unit, sell_price, track_stock, active)").eq("cart_id", cart.id);
+      if (error) fail("cart", error);
+      const ids = data.map((d) => d.product_id);
+      const { data: st } = ids.length ? await db.from("product_stock").select("product_id, available").in("product_id", ids) : { data: [] };
+      const avail = new Map((st ?? []).map((x) => [x.product_id, Number(x.available)]));
+      return data
+        .map((d) => {
+          const p = d.products as unknown as { name: string; unit: string; sell_price: number; track_stock: boolean; active: boolean };
+          return p.active
+            ? { productId: d.product_id, name: p.name, unit: p.unit, price: Number(p.sell_price), qty: Number(d.qty), available: avail.get(d.product_id) ?? 0, trackStock: p.track_stock }
+            : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+        .sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    async cartSet(businessId, customerId, productId, qty) {
+      const { error } = await db.rpc("cart_set_item", { p_business: businessId, p_customer: customerId, p_product: productId, p_qty: qty });
+      if (error) fail("cartSet", error);
+    },
+
+    async placeOrder({ businessId, customerId, fulfilment, area, fee, address, lat, lng }) {
+      const { data, error } = await db.rpc("place_order", {
+        p_business: businessId,
+        p_customer: customerId,
+        p_fulfilment: fulfilment,
+        p_delivery_area: area,
+        p_delivery_fee: fee,
+        p_address: address,
+        p_lat: lat,
+        p_lng: lng,
+      });
+      if (error) fail("placeOrder", error);
+      return (await this.orderById((data as { id: string }).id))!;
+    },
+
+    async customerOrders(customerId, limit) {
+      const { data, error } = await db.from("orders").select(ORDER_SELECT).eq("customer_id", customerId).order("created_at", { ascending: false }).limit(limit);
+      if (error) fail("customerOrders", error);
+      return (data as unknown as OrderRow[]).map(toOrder);
+    },
+
+    async customerInvoices(customerId, limit) {
+      const { data, error } = await db
+        .from("sales")
+        .select("id, invoice_no, total, created_at, payment_method")
+        .eq("customer_id", customerId)
+        .eq("status", "completed")
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      if (error) fail("customerInvoices", error);
+      return data.map((d) => ({ id: d.id, invoiceNo: d.invoice_no, total: Number(d.total), createdAt: d.created_at, method: d.payment_method }));
+    },
+
+    async findOrder(businessId, orderNo) {
+      const { data, error } = await db.from("orders").select(ORDER_SELECT).eq("business_id", businessId).eq("order_no", orderNo).maybeSingle();
+      if (error) fail("findOrder", error);
+      return data ? toOrder(data as unknown as OrderRow) : null;
+    },
+
+    async orderById(orderId) {
+      const { data, error } = await db.from("orders").select(ORDER_SELECT).eq("id", orderId).maybeSingle();
+      if (error) fail("orderById", error);
+      return data ? toOrder(data as unknown as OrderRow) : null;
+    },
+
+    async openOrders(businessId) {
+      const { data, error } = await db
+        .from("orders")
+        .select(ORDER_SELECT)
+        .eq("business_id", businessId)
+        .in("status", ["pending_approval", "confirmed", "ready", "out_for_delivery"])
+        .order("created_at")
+        .limit(20);
+      if (error) fail("openOrders", error);
+      return (data as unknown as OrderRow[]).map(toOrder);
+    },
+
+    async approveOrder(orderId, userId, deliveryFee) {
+      const { error } = await db.rpc("approve_order", { p_order: orderId, p_user: userId, p_delivery_fee: deliveryFee });
+      if (error) fail("approveOrder", error);
+      return (await this.orderById(orderId))!;
+    },
+
+    async rejectOrder(orderId, userId, reason) {
+      const { error } = await db.rpc("reject_order", { p_order: orderId, p_user: userId, p_reason: reason });
+      if (error) fail("rejectOrder", error);
+      return (await this.orderById(orderId))!;
+    },
+
+    async setOrderStatus(orderId, status) {
+      const { error } = await db.rpc("set_order_status", { p_order: orderId, p_status: status });
+      if (error) fail("setOrderStatus", error);
+      return (await this.orderById(orderId))!;
+    },
+
+    async completeOrder(orderId, userId, method) {
+      const { data, error } = await db.rpc("complete_order", { p_order: orderId, p_user: userId, p_method: method });
+      if (error) fail("completeOrder", error);
+      const sale = data as { id: string; invoice_no: string; total: number };
+      return { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) };
+    },
+
+    async staffToAlert(businessId, roles) {
+      const { data, error } = await db
+        .from("business_users")
+        .select("id, name, role, phone")
+        .eq("business_id", businessId)
+        .eq("active", true)
+        .in("role", roles);
+      if (error) fail("staffToAlert", error);
+      const waIds = data.map((u) => u.phone.replace(/^\+/, ""));
+      const { data: convs } = waIds.length
+        ? await db.from("conversations").select("wa_id, last_inbound_at").eq("business_id", businessId).in("wa_id", waIds)
+        : { data: [] };
+      const last = new Map((convs ?? []).map((c) => [c.wa_id, c.last_inbound_at as string | null]));
+      return data.map((u) => {
+        const waId = u.phone.replace(/^\+/, "");
+        return { userId: u.id, name: u.name, role: u.role as Role, waId, lastInboundAt: last.get(waId) ?? null };
+      });
+    },
+
+    async staffById(userId) {
+      const { data } = await db.from("business_users").select("id, name, role, phone, business_id").eq("id", userId).maybeSingle();
+      if (!data) return null;
+      const waId = data.phone.replace(/^\+/, "");
+      const { data: conv } = await db.from("conversations").select("last_inbound_at").eq("business_id", data.business_id).eq("wa_id", waId).maybeSingle();
+      return { userId: data.id, name: data.name, role: data.role as Role, waId, lastInboundAt: conv?.last_inbound_at ?? null };
+    },
+
+    async conversationFor(businessId, waId) {
+      const { data, error } = await db
+        .from("conversations")
+        .upsert({ business_id: businessId, wa_id: waId }, { onConflict: "business_id,wa_id", ignoreDuplicates: false })
+        .select("id, last_inbound_at, mode")
+        .single();
+      if (error) fail("conversationFor", error);
+      return { id: data.id, lastInboundAt: data.last_inbound_at, mode: data.mode };
+    },
+
+    async createApproval({ businessId, requestedBy, kind, payload, summary, reason }) {
+      const { data, error } = await db
+        .from("approvals")
+        .insert({ business_id: businessId, requested_by: requestedBy, kind, payload, summary, reason })
+        .select("id")
+        .single();
+      if (error) fail("createApproval", error);
+      return { id: data.id };
+    },
+
+    async getApproval(approvalId) {
+      const { data } = await db.from("approvals").select("id, business_id, requested_by, kind, payload, summary, status").eq("id", approvalId).maybeSingle();
+      return data
+        ? { id: data.id, businessId: data.business_id, requestedBy: data.requested_by, kind: data.kind, payload: data.payload, summary: data.summary, status: data.status }
+        : null;
+    },
+
+    async decideApproval(approvalId, userId, approved) {
+      // Only one decision wins, even if two owners tap at the same time.
+      const { data, error } = await db
+        .from("approvals")
+        .update({ status: approved ? "approved" : "rejected", decided_by: userId, decided_at: new Date().toISOString() })
+        .eq("id", approvalId)
+        .eq("status", "pending")
+        .select("id");
+      if (error) fail("decideApproval", error);
+      return data.length === 1;
+    },
+
+    async submitCashUp({ businessId, userId, date, cash, card, mobile, notes }) {
+      const { data, error } = await db.rpc("submit_cash_up", {
+        p_business: businessId,
+        p_user: userId,
+        p_date: date,
+        p_cash: cash,
+        p_card: card,
+        p_mobile: mobile,
+        p_notes: notes,
+      });
+      if (error) fail("submitCashUp", error);
+      const c = data as { expected_cash: number; expected_card: number; expected_mobile: number; difference: number };
+      return {
+        expectedCash: Number(c.expected_cash),
+        expectedCard: Number(c.expected_card),
+        expectedMobile: Number(c.expected_mobile),
+        difference: Number(c.difference),
+      };
     },
   };
 }

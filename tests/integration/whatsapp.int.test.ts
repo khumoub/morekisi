@@ -158,6 +158,8 @@ describe("quotations on the real database", () => {
       [make]: { intent: "create_quote", items: [{ product: "Plascon Wall Paint White 20L", qty: 3, unit_price: 850 }], customer: `Mpho Test ${run}` },
     });
     await say(OWNER, make, ai);
+    // Earlier runs leave similar names behind; then the bot asks which customer: pick "someone else".
+    if (lastText().includes("Which customer")) await say(OWNER, { kind: "list", id: "pick:new", title: "Someone else" }, ai);
     expect(lastText()).toContain("📝 *Quotation");
     await say(OWNER, "yes", ai);
     const quoteNo = /Quotation \*(QT-\d{5})\*/.exec(lastText())![1];
@@ -173,5 +175,26 @@ describe("quotations on the real database", () => {
     expect(await onHand("PW20")).toBe(paintBefore - 3);
     const { data: q } = await db.from("quotations").select("status").eq("quote_no", quoteNo).single();
     expect(q!.status).toBe("accepted");
+  });
+});
+
+describe("customer ordering on the real database", () => {
+  it("cart → delivery to a listed area → order waiting for approval, owner alerted", async () => {
+    const buyer = `2677${(run + 7) % 10_000_000}`.padEnd(11, "1");
+    await say(buyer, "add 2 rebar y10");
+    expect(lastText()).toContain("Added 2 × Rebar Y10 6m.");
+    await say(buyer, { kind: "button", id: "co:start", title: "✅ Checkout" });
+    await say(buyer, { kind: "button", id: "co:delivery", title: "🚚 Delivery" });
+    await say(buyer, { kind: "list", id: "area:0", title: "Tlokweng" });
+    await say(buyer, "Plot 12, Tlokweng");
+    expect(lastText()).toContain("Delivery fee: P150.00");
+    await say(buyer, { kind: "button", id: "co:place", title: "✅ Place order" });
+
+    const orderNo = /order \*(ORD-\d{5})\*/.exec(sent.filter((x) => x.to === buyer).map((x) => ("text" in x.msg ? x.msg.text : "")).join("\n"))![1];
+    const { data: o } = await db.from("orders").select("status, delivery_area, delivery_fee, items_total, total").eq("order_no", orderNo).single();
+    expect(o).toMatchObject({ status: "pending_approval", delivery_area: "Tlokweng" });
+    expect(Number(o!.delivery_fee)).toBe(15000);
+    expect(Number(o!.total)).toBe(Number(o!.items_total) + 15000);
+    expect(sent.some((x) => x.to === OWNER && JSON.stringify(x.msg).includes(`New order ${orderNo}`))).toBe(true);
   });
 });
