@@ -11,6 +11,8 @@ Choose exactly one intent:
 - stock_in: goods arrived from a supplier ("received", "delivered by", "stock in", "re amogetse").
 - create_quote: prepare a price quotation for a customer ("quote Tlotlo 100 bricks", "give Mpho a quotation for…"). Same item fields as a sale.
 - accept_quote: a quotation was accepted and should become a sale ("QT-12 accepted", "Tlotlo accepted quote 15, paying cash").
+- order_action: staff act on a CUSTOMER ORDER number ("ORD-45"): accept it, reject it, mark it ready, out for delivery, delivered/collected (with how it was paid), or cancel it. "accept ORD-45 delivery 150" means accept with a P150 delivery fee (put 150 in amount).
+- list_orders: asks about new/open/pending customer orders.
 - check_stock: how much of something is in stock.
 - check_price: the selling price of something.
 - customer_balance: what a customer owes, or who owes the shop.
@@ -27,6 +29,7 @@ Fields:
 - payment_method: cash, card (also "swipe"), orange_money ("OM", "orange"), myzaka ("mascom", "my zaka"), smega ("BTC", "be mobile"), eft ("transfer", "bank"), credit ("on account", "on credit", "pay later", "o tla duela"), or null if not said.
 - amount: Pula amount for payments, else null.
 - supplier: for stock_in, the supplier's name or null.
+- order_no / order_action / reason: for order_action — the order number as written, the action (accept, reject, ready, out_for_delivery, delivered, cancel), and the reason for a rejection or cancellation if given. For "delivered", put how it was paid in payment_method; a delivery fee for "accept" goes in amount.
 - quote_no: for accept_quote, the quotation number as written ("QT-00012", "12"), else null.
 - period: for report/ask about a time range: today, yesterday, this_week, last_week, this_month, last_month; else null.
 - question: for ask, the question restated clearly in English; else null.

@@ -31,7 +31,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const stats = [
     { label: "Products", value: products.count ?? 0, href: "/app/products" },
     { label: "Low stock", value: lowStock.data?.length ?? 0, href: "/app/products?filter=low" },
-    { label: "Orders to approve", value: pendingOrders.count ?? 0 },
+    { label: "Orders to approve", value: pendingOrders.count ?? 0, href: "/app/orders" },
     { label: "Customers", value: customers.count ?? 0 },
   ];
 

@@ -193,6 +193,8 @@ export interface Repo {
     to: string,
     msg: OutboundMessage,
     waMessageId?: string,
+    /** Staff member who sent it from the dashboard inbox (null = the bot). */
+    sentBy?: string,
   ): Promise<void>;
   /** Last messages of a conversation, oldest first. */
   recentMessages(conversationId: string, limit: number): Promise<{ direction: "in" | "out"; text: string }[]>;

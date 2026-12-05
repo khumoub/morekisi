@@ -25,7 +25,7 @@ const catalogue = [
   { name: "Nails 75mm 1kg", unit: "kg" },
 ];
 
-type Expect = Partial<Pick<Interpretation, "intent" | "customer" | "payment_method" | "amount" | "supplier" | "period" | "quote_no">> & {
+type Expect = Partial<Pick<Interpretation, "intent" | "customer" | "payment_method" | "amount" | "supplier" | "period" | "quote_no" | "order_no" | "order_action">> & {
   items?: { product: string | RegExp; qty?: number | null; unit_price?: number | null }[];
   language?: "en" | "tn";
 };
@@ -81,6 +81,11 @@ const cases: Case[] = [
   { message: "should I order more cement?", expect: { intent: "ask" } },
   { message: "quote Tlotlo 100 bricks and 10 cement", expect: { intent: "create_quote", customer: "Tlotlo", items: [{ product: "Bricks Cement 140mm", qty: 100 }, { product: /cement/i, qty: 10 }] } },
   { message: "make a quotation for Mpho: 20 ibr sheets", expect: { intent: "create_quote", customer: "Mpho", items: [{ product: "IBR Roof Sheet 0.47mm 6m", qty: 20 }] } },
+  { message: "accept ORD-45", expect: { intent: "order_action", order_no: "45", order_action: "accept" } },
+  { message: "ORD-00045 out for delivery", expect: { intent: "order_action", order_no: "00045", order_action: "out_for_delivery" } },
+  { message: "ord 45 delivered, he paid orange money", expect: { intent: "order_action", order_no: "45", order_action: "delivered", payment_method: "orange_money" } },
+  { message: "reject ORD-46 we don't have the sand", expect: { intent: "order_action", order_no: "46", order_action: "reject" } },
+  { message: "any new orders?", expect: { intent: "list_orders" } },
   { message: "QT-00012 accepted, cash", expect: { intent: "accept_quote", quote_no: "00012", payment_method: "cash" } },
   { message: "Tlotlo accepted quote 15 on account", expect: { intent: "accept_quote", quote_no: "15", payment_method: "credit" } },
 
@@ -110,7 +115,7 @@ function same(a: unknown, b: unknown) {
 
 function check(got: Interpretation, exp: Expect): string[] {
   const problems: string[] = [];
-  for (const key of ["intent", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "language"] as const) {
+  for (const key of ["intent", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "order_action", "language"] as const) {
     if (key in exp && !same(got[key], exp[key])) problems.push(`${key}: expected ${JSON.stringify(exp[key])}, got ${JSON.stringify(got[key])}`);
   }
   if (exp.items) {

@@ -15,6 +15,8 @@ export const INTENTS = [
   "stock_in", // "received 200 cement from Builders Depot at P78"
   "create_quote", // "quote Tlotlo 100 bricks"
   "accept_quote", // "QT-00012 accepted, cash" — turn a quotation into a sale
+  "order_action", // "accept ORD-45", "ORD-45 out for delivery", "ORD-45 delivered, paid cash"
+  "list_orders", // "any new orders?", "open orders"
   "check_stock", // "how much rebar do we have"
   "check_price", // "price of 6m IBR sheet"
   "customer_balance", // "who owes us", "Kabelo balance"
@@ -27,6 +29,7 @@ export const INTENTS = [
 ] as const;
 
 export const PAYMENT_METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "eft", "credit"] as const;
+export const ORDER_ACTIONS = ["accept", "reject", "ready", "out_for_delivery", "delivered", "cancel"] as const;
 export const PERIODS = ["today", "yesterday", "this_week", "last_week", "this_month", "last_month"] as const;
 
 export const lineSchema = z.object({
@@ -44,6 +47,9 @@ export const interpretationSchema = z.object({
   supplier: z.string().nullable(),
   period: z.enum(PERIODS).nullable(),
   quote_no: z.string().nullable(), // for accept_quote: "QT-00012"
+  order_no: z.string().nullable(), // for order_action: "ORD-00045"
+  order_action: z.enum(ORDER_ACTIONS).nullable(),
+  reason: z.string().nullable(), // for order_action reject/cancel
   question: z.string().nullable(), // for "ask": the question restated clearly
   reply: z.string().nullable(), // for "unclear"/"help": what to say back
   language: z.enum(["en", "tn"]), // reply in English or Setswana
@@ -57,7 +63,7 @@ const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type:
 export const interpretationJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "question", "reply", "language"],
+  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "order_action", "reason", "question", "reply", "language"],
   properties: {
     intent: { type: "string", enum: [...INTENTS] },
     items: {
@@ -79,6 +85,9 @@ export const interpretationJsonSchema = {
     supplier: nullable({ type: "string" }),
     period: nullable({ type: "string", enum: [...PERIODS] }),
     quote_no: nullable({ type: "string" }),
+    order_no: nullable({ type: "string" }),
+    order_action: nullable({ type: "string", enum: [...ORDER_ACTIONS] }),
+    reason: nullable({ type: "string" }),
     question: nullable({ type: "string" }),
     reply: nullable({ type: "string" }),
     language: { type: "string", enum: ["en", "tn"] },

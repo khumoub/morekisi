@@ -6,6 +6,7 @@ import { signOut, switchBusiness } from "./actions";
 
 const nav = [
   { href: "/app", label: "Home", minRole: "staff" },
+  { href: "/app/orders", label: "Orders", minRole: "staff" },
   { href: "/app/sales", label: "Sales", minRole: "staff" },
   { href: "/app/quotations", label: "Quotations", minRole: "staff" },
   { href: "/app/customers", label: "Customers", minRole: "staff" },

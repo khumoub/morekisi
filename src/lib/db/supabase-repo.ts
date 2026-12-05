@@ -192,8 +192,9 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       }
     },
 
-    async logOutbound(businessId, conversationId, to, msg, waMessageId) {
+    async logOutbound(businessId, conversationId, to, msg, waMessageId, sentBy) {
       const { error } = await db.from("wa_messages").insert({
+        sent_by: sentBy ?? null,
         wa_message_id: waMessageId ?? null,
         business_id: businessId,
         conversation_id: conversationId,

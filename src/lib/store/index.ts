@@ -215,7 +215,8 @@ async function chooseDelivery(ctx: Context, customer: Customer, place?: string |
   const { deliveryAreas } = await ctx.repo.shopSettings(ctx.business.id);
   const match = place ? deliveryAreas.find((a) => place.toLowerCase().includes(a.name.toLowerCase())) : undefined;
   if (match || deliveryAreas.length === 0) {
-    await setState(ctx, { checkout: { fulfilment: "delivery", area: match?.name ?? place ?? null, fee: match ? match.fee : null } });
+    // An unlisted place is part of the address, not an area: "no area" means staff set the fee.
+    await setState(ctx, { checkout: { fulfilment: "delivery", area: match?.name ?? null, fee: match ? match.fee : null, address: match ? null : (place ?? null) } });
     return askAddress(ctx);
   }
   await setState(ctx, { step: "checkout_area", checkout: { fulfilment: "delivery" } });

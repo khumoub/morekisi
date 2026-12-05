@@ -3,6 +3,7 @@ import type { LlmProvider } from "@/lib/ai/provider";
 import { toE164 } from "@/lib/phone";
 import { handleOffice } from "@/lib/office";
 import { handleStore } from "@/lib/store";
+import { contactSender } from "./contacts";
 import type { Context, Messenger, Party, Repo, WaAccount } from "./types";
 
 export type HandleOutcome =
@@ -47,6 +48,7 @@ export async function handleInbound(deps: EngineDeps, message: InboundMessage): 
   if (conversation.mode === "human" && party.kind === "customer") return "human_mode";
 
   const messenger = deps.messengerFor(account);
+  const contacts = contactSender(repo, messenger, business.id);
   const ctx: Context = {
     repo,
     business,
@@ -69,18 +71,8 @@ export async function handleInbound(deps: EngineDeps, message: InboundMessage): 
         result.messageId,
       );
     },
-    sendTo: async (waId, msg) => {
-      const conv = await repo.conversationFor(business.id, waId);
-      const result = await messenger.send(waId, msg);
-      await repo.logOutbound(business.id, conv.id, waId, msg, result.messageId);
-      return result.ok;
-    },
-    sendFileTo: async (waId, file, caption) => {
-      const conv = await repo.conversationFor(business.id, waId);
-      const result = await messenger.sendFile(waId, file, caption);
-      await repo.logOutbound(business.id, conv.id, waId, { type: "document", link: result.url ?? "", filename: file.filename, caption }, result.messageId);
-      return result.ok;
-    },
+    sendTo: (waId, msg) => contacts.sendTo(waId, msg),
+    sendFileTo: (waId, file, caption) => contacts.sendFileTo(waId, file, caption),
   };
 
   const asShop = party.kind === "customer" || conversation.state.staffTestingShop === true;

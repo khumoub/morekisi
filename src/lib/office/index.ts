@@ -4,6 +4,7 @@ import { AiUnavailableError } from "@/lib/ai/provider";
 import type { Context } from "@/lib/engine/types";
 import { answerBalance, answerQuestion, answerReport, answerStockOrPrice } from "./answers";
 import { answerPending, continuePending, describePending, startDraft, type PendingPayload } from "./flows";
+import { continueOrderPending, handleOrderButton, handleOrderIntent } from "./orders";
 
 /**
  * Back office: messages from the shop's own staff.
@@ -21,6 +22,9 @@ const NULL_FIELDS = {
   supplier: null,
   period: null,
   quote_no: null,
+  order_no: null,
+  order_action: null,
+  reason: null,
   question: null,
   reply: null,
   language: "en",
@@ -38,6 +42,31 @@ export function parseCommand(text: string): Interpretation {
   if (price) return { ...NULL_FIELDS, intent: "check_price", items: [{ product: price[1], qty: null, unit_price: null }] };
 
   if (/^(who owes( us)?|debtors|balances)$/.test(t)) return { ...NULL_FIELDS, intent: "customer_balance" };
+  if (/^(orders|open orders|new orders|pending orders|any (new )?orders)$/.test(t)) return { ...NULL_FIELDS, intent: "list_orders" };
+  const orderFirst = /^(accept|reject|cancel)\s+(ord[-\s]*\d+)(?:[,\s]+(?:delivery\s+)?(.+))?$/.exec(t);
+  if (orderFirst) {
+    const [, action, no, rest] = orderFirst;
+    const fee = action === "accept" && rest ? Number(rest.replace(/[^\d.]/g, "")) : NaN;
+    return {
+      ...NULL_FIELDS,
+      intent: "order_action",
+      order_no: no,
+      order_action: action as "accept" | "reject" | "cancel",
+      amount: Number.isFinite(fee) && rest && /\d/.test(rest) ? fee : null,
+      reason: action !== "accept" && rest ? rest : null,
+    };
+  }
+  const orderStatus = /^(ord[-\s]*\d+)\s+(ready|out for delivery|delivered|collected)(?:[,\s]+(?:paid\s+)?(cash|card|eft|credit|orange money|myzaka|smega))?$/.exec(t);
+  if (orderStatus) {
+    const [, no, status, paid] = orderStatus;
+    return {
+      ...NULL_FIELDS,
+      intent: "order_action",
+      order_no: no,
+      order_action: status === "ready" ? "ready" : status === "out for delivery" ? "out_for_delivery" : "delivered",
+      payment_method: paid ? (paid.replace(" ", "_") as Interpretation["payment_method"]) : null,
+    };
+  }
   const accepted = /^(?:quote\s*)?(qt-?\s*\d+)\s+accepted(?:[,\s]+(cash|card|credit|eft))?$/.exec(t);
   if (accepted) {
     return { ...NULL_FIELDS, intent: "accept_quote", quote_no: accepted[1], payment_method: (accepted[2] as Interpretation["payment_method"]) ?? null };
@@ -56,6 +85,7 @@ const HELP = (name: string, shop: string) =>
   "• _Kabelo paid P500 orange money_\n" +
   "• _received 200 cement from Builders Depot at P78_\n" +
   "• _quote Tlotlo 100 bricks and 10 cement_ / _QT-00012 accepted, cash_\n" +
+  "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
   "• _how much rebar do we have?_ / _price of IBR sheets_\n" +
   "• _who owes us?_ / _sales today_ / _what sold best this month?_\n\n" +
   "I always show you a summary to *Confirm* before saving anything. Send */shop* to see your WhatsApp shop as a customer.";
@@ -89,9 +119,16 @@ export async function handleOffice(ctx: Context): Promise<void> {
     return;
   }
 
+  // 0. Buttons on order alerts
+  if ((c.kind === "button" || c.kind === "list") && (await handleOrderButton(ctx, c.id))) return;
+
   // 1. Answers to something we asked
   const pending = await repo.getPending(user.id);
-  const payload = pending ? (pending.payload as PendingPayload) : null;
+  if (pending && pending.kind.startsWith("order_")) {
+    if (pending.expiresAt.getTime() < ctx.now.getTime()) await repo.clearPending(user.id);
+    else if (await continueOrderPending(ctx, pending, text)) return;
+  }
+  const payload = pending && !pending.kind.startsWith("order_") ? (pending.payload as PendingPayload) : null;
   const expired = pending ? pending.expiresAt.getTime() < ctx.now.getTime() : false;
   if (payload && (await continuePending(ctx, payload, expired))) return;
 
@@ -137,6 +174,11 @@ export async function handleOffice(ctx: Context): Promise<void> {
     case "create_quote":
     case "accept_quote":
       await startDraft(ctx, it);
+      return;
+
+    case "order_action":
+    case "list_orders":
+      await handleOrderIntent(ctx, it);
       return;
 
     case "confirm":
