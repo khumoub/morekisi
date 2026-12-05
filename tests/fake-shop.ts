@@ -73,6 +73,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const approvals: { id: string; businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; reason: string; status: string }[] = [];
   const cashUps: { cash: number; card: number; mobile: number; date: string }[] = [];
   const lastInbound = new Map<string, string>();
+  const optOuts = new Map<string, boolean>();
 
   const products: Product[] = [
     { id: "p1", name: "Cement 42.5N 50kg", unit: "bag", price: 9500, onHand: 54, available: 54, reorderLevel: 50, trackStock: true, showInShop: true },
@@ -321,6 +322,9 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
     async customerOrders(customerId) {
       return orders.filter((o) => o.customerId === customerId).reverse();
     },
+    async setOptOut(customerId, optedOut) {
+      optOuts.set(customerId, optedOut);
+    },
     async customerInvoices() {
       return [{ id: "s1", invoiceNo: "INV-00001", total: 250000, createdAt: clock.toISOString(), method: "credit" }];
     },
@@ -444,5 +448,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, advance };
 }

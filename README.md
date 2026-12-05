@@ -37,7 +37,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Cash-up on WhatsApp** with expected vs declared and shortfall alerts | `src/lib/office/flows.ts` |
 | ✅ **Reports** (sales per day, profit, payment methods, staff, best sellers, cash-ups, debtor ageing) and the **evening summary** to owners (`/api/cron/daily`, hourly; or "send now") | `src/app/app/reports`, `src/lib/reports` |
 | ✅ **Public shop page** (`/s/<shop>`, opt-in) with "Order on WhatsApp" buttons, and printable QR codes for the page and the chat | `src/app/s`, Settings |
-| ⏭️ Next in Phase 2: reminders and broadcasts, supplier orders, driver deliveries, lay-bye and payment links, voice notes | |
+| ✅ **Payment reminders** (automatic every N days above a minimum balance, daytime only) and **promotions** to customer groups with "bought since" tracking; customers reply STOP/START | `src/lib/crm`, `src/app/app/marketing` |
+| ⏭️ Next in Phase 2: supplier orders, driver deliveries, lay-bye and payment links, voice notes | |
 
 ## Run it locally with Docker (recommended)
 

@@ -616,6 +616,11 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       return (data as unknown as OrderRow[]).map(toOrder);
     },
 
+    async setOptOut(customerId, optedOut) {
+      const { error } = await db.from("customers").update({ opted_out_at: optedOut ? new Date().toISOString() : null }).eq("id", customerId);
+      if (error) fail("setOptOut", error);
+    },
+
     async customerInvoices(customerId, limit) {
       const { data, error } = await db
         .from("sales")

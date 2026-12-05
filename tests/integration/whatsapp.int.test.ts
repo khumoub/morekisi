@@ -198,3 +198,39 @@ describe("customer ordering on the real database", () => {
     expect(sent.some((x) => x.to === OWNER && JSON.stringify(x.msg).includes(`New order ${orderNo}`))).toBe(true);
   });
 });
+
+describe("reminders and promotions on the real database", () => {
+  it("reminds customers who owe, respects STOP, and sends a promotion to a segment", async () => {
+    // Server modules read these; point them at the local stack and log messages instead of calling Meta
+    Object.assign(process.env, {
+      MOREKISI_SIMULATOR: "true",
+      NEXT_PUBLIC_SUPABASE_URL: URL_,
+      SUPABASE_SERVICE_ROLE_KEY: env.SERVICE_ROLE_KEY,
+      WHATSAPP_VERIFY_TOKEN: "test",
+      WHATSAPP_APP_SECRET: "test",
+    });
+    const { dueReminders, sendReminders, segmentRecipients, sendCampaign } = await import("@/lib/crm/messaging");
+    const shopId = "d0000000-0000-0000-0000-000000000001";
+    await db.from("customers").update({ last_reminded_at: null, opted_out_at: null }).eq("business_id", shopId);
+
+    const due = await dueReminders(shopId);
+    expect(due.map((d) => d.name)).toContain("Kabelo Molefe");
+    const kabelo = due.find((d) => d.name === "Kabelo Molefe")!;
+
+    // Kabelo replies STOP → no more reminders
+    await say(kabelo.waId, "STOP");
+    expect(lastText()).toContain("won't send you reminders");
+    expect((await dueReminders(shopId)).map((d) => d.name)).not.toContain("Kabelo Molefe");
+    await say(kabelo.waId, "START");
+
+    const r = await sendReminders(shopId);
+    expect(r.sent).toBeGreaterThan(0);
+    expect((await dueReminders(shopId)).length).toBe(0); // reminded: not due again for N days
+
+    const owing = await segmentRecipients(shopId, { kind: "owing" });
+    const { data: c } = await db.from("campaigns").insert({ business_id: shopId, name: `Test ${run}`, message: "Cement P89 until Saturday", segment: { kind: "owing" } }).select("id").single();
+    const sent = await sendCampaign(c!.id);
+    expect(sent.sent).toBe(owing.length);
+    expect((await sendCampaign(c!.id)).sent).toBe(0); // can't send twice
+  });
+});

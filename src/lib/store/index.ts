@@ -448,6 +448,16 @@ export async function handleStore(ctx: Context): Promise<void> {
   if (c.kind !== "text") return sendMenu(ctx);
   const text = c.text.trim();
 
+  // Opting out of reminders and promotions (WhatsApp policy: must be easy)
+  if (/^(stop|unsubscribe|opt out|stop messages)$/i.test(text)) {
+    await repo.setOptOut(customer.id, true);
+    return ctx.reply({ type: "text", text: `✅ Done. ${business.name} won't send you reminders or promotions any more. You can still message us any time. Reply *START* to get them again.` });
+  }
+  if (/^(start|subscribe)$/i.test(text)) {
+    await repo.setOptOut(customer.id, false);
+    return ctx.reply({ type: "text", text: `✅ You'll get updates and offers from ${business.name} again. Reply *STOP* any time to stop them.` });
+  }
+
   // 3. Answers to a question we asked
   if (state.step === "awaiting_quote_items") {
     return handoverToHuman(ctx, customer, `Thank you! 📝 We've sent your list to the *${business.name}* team. They'll reply here with a quotation shortly.`, `asked for a quotation: “${text.slice(0, 200)}”`);

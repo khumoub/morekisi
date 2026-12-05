@@ -1,11 +1,11 @@
 import type { NextRequest } from "next/server";
-import { sendDueSummaries } from "@/lib/reports/send-summary";
+import { sendDueReminders, sendDueSummaries } from "@/lib/reports/send-summary";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Evening summaries. Call it regularly (e.g. hourly) with `Authorization: Bearer $CRON_SECRET`;
+ * Evening summaries and payment reminders. Call it regularly (e.g. hourly) with `Authorization: Bearer $CRON_SECRET`;
  * each shop gets its summary once a day, after its "evening summary time" (Settings).
  * Vercel Cron sends that header automatically when CRON_SECRET is set (see vercel.json).
  */
@@ -14,6 +14,6 @@ export async function GET(req: NextRequest) {
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return new Response("Unauthorized", { status: 401 });
   }
-  const results = await sendDueSummaries();
-  return Response.json({ sent: results });
+  const [summaries, reminders] = [await sendDueSummaries(), await sendDueReminders()];
+  return Response.json({ summaries, reminders });
 }

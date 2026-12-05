@@ -273,6 +273,8 @@ export interface Repo {
     lng: number | null;
   }): Promise<OrderInfo>;
   customerOrders(customerId: string, limit: number): Promise<OrderInfo[]>;
+  /** Customer replied STOP (true) or START (false): reminders and promotions. */
+  setOptOut(customerId: string, optedOut: boolean): Promise<void>;
   customerInvoices(customerId: string, limit: number): Promise<{ id: string; invoiceNo: string; total: number; createdAt: string; method: string }[]>;
 
   // Orders (staff side)

@@ -148,3 +148,14 @@ describe("public shop page links", () => {
     expect(shop.lastText()).toContain("Added 1 × Cement 42.5N 50kg.");
   });
 });
+
+describe("opting out", () => {
+  it("STOP and START toggle reminders and promotions", async () => {
+    const shop = fakeShop();
+    await shop.say(CUSTOMER, "STOP");
+    expect(shop.lastText()).toContain("won't send you reminders or promotions");
+    expect(shop.optOuts.get(`wc-${CUSTOMER}`)).toBe(true);
+    await shop.say(CUSTOMER, "start");
+    expect(shop.optOuts.get(`wc-${CUSTOMER}`)).toBe(false);
+  });
+});
