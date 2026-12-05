@@ -44,6 +44,7 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
       invoice_footer: str(form, "invoice_footer") || null,
       welcome_message: str(form, "welcome_message") || null,
       require_order_approval: form.get("require_order_approval") === "on",
+      public_shop_enabled: form.get("public_shop_enabled") === "on",
       credit_approval_limit: creditLimit,
       daily_report_time: time,
       delivery_areas: areas,

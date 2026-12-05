@@ -140,3 +140,11 @@ describe("keyword rules for customers", () => {
     expect(parseStoreText("Plot 5, Tlokweng")).toBeNull();
   });
 });
+
+describe("public shop page links", () => {
+  it("the pre-typed “add 1 <product>” message from the shop page goes straight into the cart", async () => {
+    const shop = fakeShop();
+    await shop.say(CUSTOMER, "add 1 Cement 42.5N 50kg");
+    expect(shop.lastText()).toContain("Added 1 × Cement 42.5N 50kg.");
+  });
+});

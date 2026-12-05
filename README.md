@@ -36,7 +36,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Owner approvals** for big staff discounts and large credit sales (Approve/Decline on WhatsApp) | `src/lib/office/flows.ts` |
 | ✅ **Cash-up on WhatsApp** with expected vs declared and shortfall alerts | `src/lib/office/flows.ts` |
 | ✅ **Reports** (sales per day, profit, payment methods, staff, best sellers, cash-ups, debtor ageing) and the **evening summary** to owners (`/api/cron/daily`, hourly; or "send now") | `src/app/app/reports`, `src/lib/reports` |
-| ⏭️ Next: Phase 2 (payment links, deliveries, reminders, broadcasts, shop page, voice notes, supplier orders) | |
+| ✅ **Public shop page** (`/s/<shop>`, opt-in) with "Order on WhatsApp" buttons, and printable QR codes for the page and the chat | `src/app/s`, Settings |
+| ⏭️ Next in Phase 2: reminders and broadcasts, supplier orders, driver deliveries, lay-bye and payment links, voice notes | |
 
 ## Run it locally with Docker (recommended)
 
@@ -63,6 +64,8 @@ docker compose down        # stop (your data is kept)
 docker compose down -v     # stop and wipe local data (the demo shop is recreated next start)
 docker compose logs -f app # app logs
 ```
+
+After a `git pull` that adds packages, run `docker compose restart app` (it reinstalls them on start). New database migrations are applied automatically by `docker compose up`.
 
 - **"port is already allocated"**: something else on your computer uses that port. Morekisi needs **3000** (app) and **8000** (local Supabase); the database port (default **54329**) can be changed, e.g. `MOREKISI_DB_PORT=54400 docker compose up` (PowerShell: `$env:MOREKISI_DB_PORT=54400; docker compose up`). If you also use the Supabase CLI, stop it first with `npx supabase stop`.
 - **AI and other settings:** create `.env.local` (copy `.env.example`); it's passed to the app. Restart with `docker compose up -d app`.

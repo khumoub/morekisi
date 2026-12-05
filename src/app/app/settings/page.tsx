@@ -1,3 +1,5 @@
+import { headers } from "next/headers";
+import QRCode from "qrcode";
 import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { formatDeliveryAreas, type DeliveryArea } from "@/lib/delivery-areas";
@@ -12,6 +14,14 @@ export default async function SettingsPage() {
   const db = await userClient();
   const { data: b, error } = await db.from("businesses").select("*").eq("id", current.businessId).single();
   if (error) throw new Error(error.message);
+  const { data: wa } = await db.from("wa_accounts").select("display_phone").eq("business_id", current.businessId).eq("active", true).maybeSingle();
+
+  const h = await headers();
+  const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("x-forwarded-host") ?? h.get("host")}`;
+  const shopUrl = `${origin}/s/${b.slug}`;
+  const chatUrl = wa ? `https://wa.me/${wa.display_phone.replace(/\D/g, "")}?text=${encodeURIComponent("hi")}` : null;
+  const qr = (text: string) => QRCode.toString(text, { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+  const [shopQr, chatQr] = await Promise.all([qr(shopUrl), chatUrl ? qr(chatUrl) : Promise.resolve(null)]);
 
   return (
     <>
@@ -35,9 +45,6 @@ export default async function SettingsPage() {
             <Field label="Email">
               <Input name="email" type="email" defaultValue={b.email ?? ""} />
             </Field>
-            <Field label="Shop link" hint="Your public shop page (coming in Phase 2)">
-              <Input value={`morekisi.shop/${b.slug}`} readOnly className="text-neutral-500" />
-            </Field>
           </div>
         </Card>
 
@@ -57,6 +64,40 @@ export default async function SettingsPage() {
                 placeholder={"FNB Botswana · Acc 62000000000 · Branch 280267\nOrange Money: 71 234 567"}
               />
             </Field>
+          </div>
+        </Card>
+
+        <Card>
+          <h2 className="mb-1 font-semibold">Public shop page and QR codes</h2>
+          <p className="mb-4 text-sm text-neutral-500">
+            A page with your products that anyone can open. Every product has an “Order on WhatsApp” button that starts the order in
+            your chat. Share it on Facebook, Google or print the QR codes for your counter and window.
+          </p>
+          <Checkbox name="public_shop_enabled" label="Show my public shop page" defaultChecked={b.public_shop_enabled} />
+          <div className="mt-4 grid gap-6 sm:grid-cols-2">
+            <div>
+              <p className="text-sm font-medium">Shop page</p>
+              <a href={shopUrl} target="_blank" className="break-all text-sm text-emerald-700 underline">
+                {shopUrl}
+              </a>
+              {!b.public_shop_enabled && <p className="text-xs text-amber-700">Turned off. Tick the box and save to publish it.</p>}
+              <div className="mt-2 w-40 rounded-lg bg-white p-2 ring-1 ring-neutral-200" dangerouslySetInnerHTML={{ __html: shopQr }} />
+              <a href={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(shopQr)}`} download={`${b.slug}-shop-qr.svg`} className="text-xs text-emerald-700 underline">
+                Download QR
+              </a>
+            </div>
+            {chatUrl && chatQr && (
+              <div>
+                <p className="text-sm font-medium">Chat on WhatsApp</p>
+                <a href={chatUrl} target="_blank" className="break-all text-sm text-emerald-700 underline">
+                  {chatUrl}
+                </a>
+                <div className="mt-2 w-40 rounded-lg bg-white p-2 ring-1 ring-neutral-200" dangerouslySetInnerHTML={{ __html: chatQr }} />
+                <a href={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(chatQr)}`} download={`${b.slug}-whatsapp-qr.svg`} className="text-xs text-emerald-700 underline">
+                  Download QR
+                </a>
+              </div>
+            )}
           </div>
         </Card>
 
