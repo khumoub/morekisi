@@ -13,6 +13,7 @@ import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 export const STAFF = "26771000001"; // role staff
 export const OWNER = "26771000002"; // role owner
 export const CUSTOMER = "26772000002";
+export const DRIVER = "26771000003"; // role driver
 
 type Product = ProductMatch & { showInShop: boolean };
 
@@ -74,6 +75,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const cashUps: { cash: number; card: number; mobile: number; date: string }[] = [];
   const lastInbound = new Map<string, string>();
   const optOuts = new Map<string, boolean>();
+  const proofs = new Map<string, string>();
 
   const products: Product[] = [
     { id: "p1", name: "Cement 42.5N 50kg", unit: "bag", price: 9500, onHand: 54, available: 54, reorderLevel: 50, trackStock: true, showInShop: true },
@@ -88,6 +90,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const staff: Record<string, { id: string; name: string; role: Role }> = {
     ["+" + STAFF]: { id: "u1", name: "Kago Sello", role: "staff" },
     ["+" + OWNER]: { id: "u2", name: "Neo Molefe", role: "owner" },
+    ["+" + DRIVER]: { id: "u3", name: "Thabo Driver", role: "driver" },
   };
 
   const words = (q: string) => q.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 1);
@@ -303,6 +306,10 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
         fulfilment: input.fulfilment,
         deliveryArea: input.area,
         deliveryAddress: input.address,
+        deliveryLat: input.lat,
+        deliveryLng: input.lng,
+        driverId: null,
+        driverName: null,
         deliveryFee: fee,
         itemsTotal,
         total: itemsTotal + fee,
@@ -371,6 +378,19 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       o.status = "completed";
       o.saleId = sale.id;
       return sale;
+    },
+    async assignDriver(orderId, driverId) {
+      const o = orders.find((x) => x.id === orderId)!;
+      o.driverId = driverId;
+      o.driverName = Object.values(staff).find((u) => u.id === driverId)?.name ?? null;
+      return o;
+    },
+    async driverOrders(driverId) {
+      return orders.filter((o) => o.driverId === driverId && ["confirmed", "ready", "out_for_delivery"].includes(o.status));
+    },
+    async markPickedUp() {},
+    async setDeliveryProof(orderId, mediaId) {
+      proofs.set(orderId, mediaId);
     },
     async receivePurchaseOrder(_b, poNo) {
       return poNo === "PO-00001" ? { ok: true as const, supplier: "Builders Depot", lines: 2 } : { ok: false as const, message: `I couldn't find purchase order *${poNo}*.` };
@@ -451,5 +471,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, proofs, advance };
 }

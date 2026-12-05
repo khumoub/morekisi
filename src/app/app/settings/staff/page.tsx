@@ -10,6 +10,7 @@ const ROLE_HELP = {
   owner: "Everything, including settings, staff and costs",
   manager: "Products, stock, costs and approvals; no settings",
   staff: "Sales, stock checks, quotes, payments and orders; no cost prices",
+  driver: "WhatsApp only: the deliveries assigned to them",
 };
 
 export default async function StaffPage() {
@@ -69,6 +70,7 @@ export default async function StaffPage() {
                               <option value="owner">owner</option>
                               <option value="manager">manager</option>
                               <option value="staff">staff</option>
+                              <option value="driver">driver</option>
                             </select>
                             <button className="text-xs text-neutral-500 underline">Change</button>
                           </form>
@@ -107,6 +109,7 @@ export default async function StaffPage() {
                 <option value="staff">Staff</option>
                 <option value="manager">Manager</option>
                 <option value="owner">Owner</option>
+                <option value="driver">Driver</option>
               </Select>
             </Field>
             <ul className="space-y-1 text-xs text-neutral-500">

@@ -105,3 +105,47 @@ describe("purchase orders on WhatsApp", () => {
     expect(shop.lastText()).toContain("Only an owner or manager");
   });
 });
+
+describe("drivers", () => {
+  it("assign → driver picks up → delivered & paid → invoice to customer → photo proof → owner told", async () => {
+    const { DRIVER } = await import("./fake-shop");
+    const shop = fakeShop();
+    const o = await placeOrder(shop);
+    await shop.tap(OWNER, `ord:acc:${o.id}`);
+    const btns = shop.last();
+    expect(btns.type === "buttons" && btns.buttons.map((b) => b.title)).toEqual(["📦 Ready", "🚚 Assign driver", "✅ Delivered"]);
+
+    await shop.tap(OWNER, `ord:drv:${o.id}`);
+    expect(shop.last().type).toBe("list");
+    await shop.pick(OWNER, `ord:drvset:${o.id}:u3`, "Thabo Driver");
+    const job = shop.sentTo(DRIVER).at(-1)!;
+    expect(job).toContain("🚚 *Delivery ORD-00001* for you");
+    expect(job).toContain("📍 Tlokweng: Plot 9, somewhere");
+    expect(job).toContain("https://maps.google.com/?q=Plot%209%2C%20somewhere");
+    expect(job).toContain("💵 Collect *P3,000.00*");
+    expect(shop.sentTo(CUSTOMER).at(-1)).toContain("*Thabo* will deliver your order *ORD-00001*");
+
+    await shop.tap(DRIVER, `drv:pick:${o.id}`);
+    expect(shop.sentTo(CUSTOMER).at(-1)).toContain("is on its way!");
+    await shop.tap(DRIVER, `drv:done:${o.id}`);
+    await shop.pick(DRIVER, `drv:paid:${o.id}:orange_money`, "Orange Money");
+    expect(shop.sales[0]).toMatchObject({ method: "orange_money" });
+    expect(shop.files.filter((f) => f.to === CUSTOMER).map((f) => f.filename)).toEqual(["INV-00001.pdf"]);
+    expect(shop.sentTo(OWNER).at(-1)).toContain("✅ Thabo Driver delivered *ORD-00001*");
+    await shop.say(DRIVER, { kind: "image", mediaId: "MEDIA123" });
+    expect(shop.proofs.get(o.id)).toBe("MEDIA123");
+    expect(shop.sentTo(DRIVER).at(-1)).toContain("Photo saved for ORD-00001");
+  });
+
+  it("drivers only see their own deliveries and can't act on others", async () => {
+    const { DRIVER } = await import("./fake-shop");
+    const shop = fakeShop();
+    const o = await placeOrder(shop);
+    await shop.say(DRIVER, "hi");
+    expect(shop.lastText()).toContain("You have no deliveries right now");
+    await shop.tap(DRIVER, `drv:pick:${o.id}`);
+    expect(shop.lastText()).toContain("isn't assigned to you");
+    await shop.say(DRIVER, "sold 2 cement cash"); // no back-office powers
+    expect(shop.sales).toHaveLength(0);
+  });
+});

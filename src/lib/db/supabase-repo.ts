@@ -29,7 +29,7 @@ function outboundText(msg: OutboundMessage): string {
 }
 
 const ORDER_SELECT =
-  "id, order_no, status, fulfilment, delivery_area, delivery_address, delivery_fee, items_total, total, customer_id, created_at, reject_reason, sale_id, customers(name, wa_id), order_items(description, qty, unit_price, line_total, id)";
+  "id, order_no, status, fulfilment, delivery_area, delivery_address, delivery_lat, delivery_lng, delivery_fee, items_total, total, customer_id, created_at, reject_reason, sale_id, driver_id, customers(name, wa_id), driver:business_users!orders_driver_id_fkey(name), order_items(description, qty, unit_price, line_total, id)";
 
 interface OrderRow {
   id: string;
@@ -38,6 +38,10 @@ interface OrderRow {
   fulfilment: OrderInfo["fulfilment"];
   delivery_area: string | null;
   delivery_address: string | null;
+  delivery_lat: number | null;
+  delivery_lng: number | null;
+  driver_id: string | null;
+  driver: unknown;
   delivery_fee: number;
   items_total: number;
   total: number;
@@ -61,6 +65,10 @@ function toOrder(r: OrderRow): OrderInfo {
     fulfilment: r.fulfilment,
     deliveryArea: r.delivery_area,
     deliveryAddress: r.delivery_address,
+    deliveryLat: r.delivery_lat,
+    deliveryLng: r.delivery_lng,
+    driverId: r.driver_id,
+    driverName: (r.driver as { name: string } | null)?.name ?? null,
     deliveryFee: Number(r.delivery_fee),
     itemsTotal: Number(r.items_total),
     total: Number(r.total),
@@ -680,6 +688,33 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       if (error) fail("completeOrder", error);
       const sale = data as { id: string; invoice_no: string; total: number };
       return { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) };
+    },
+
+    async assignDriver(orderId, driverId) {
+      const { error } = await db.from("orders").update({ driver_id: driverId, updated_at: new Date().toISOString() }).eq("id", orderId);
+      if (error) fail("assignDriver", error);
+      return (await this.orderById(orderId))!;
+    },
+
+    async driverOrders(driverId) {
+      const { data, error } = await db
+        .from("orders")
+        .select(ORDER_SELECT)
+        .eq("driver_id", driverId)
+        .in("status", ["confirmed", "ready", "out_for_delivery"])
+        .order("created_at");
+      if (error) fail("driverOrders", error);
+      return (data as unknown as OrderRow[]).map(toOrder);
+    },
+
+    async markPickedUp(orderId) {
+      const { error } = await db.from("orders").update({ picked_up_at: new Date().toISOString() }).eq("id", orderId);
+      if (error) fail("markPickedUp", error);
+    },
+
+    async setDeliveryProof(orderId, mediaId) {
+      const { error } = await db.from("orders").update({ proof_media_id: mediaId }).eq("id", orderId);
+      if (error) fail("setDeliveryProof", error);
     },
 
     async receivePurchaseOrder(businessId, poNo, userId) {

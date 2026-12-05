@@ -132,3 +132,46 @@ export function orderLine(o: OrderInfo): string {
   const where = o.fulfilment === "delivery" ? `🚚 ${o.deliveryArea ?? o.deliveryAddress ?? "delivery"}` : "🏪 collect";
   return `*${o.orderNo}* · ${o.customerName} · ${formatPula(o.total)} · ${where} · ${ORDER_STATUS_LABEL[o.status]}`;
 }
+
+/** Google Maps link for a shared location, or a search for the typed address. */
+export function mapLink(o: OrderInfo): string | null {
+  if (o.deliveryLat !== null && o.deliveryLng !== null) return `https://maps.google.com/?q=${o.deliveryLat},${o.deliveryLng}`;
+  if (o.deliveryAddress) return `https://maps.google.com/?q=${encodeURIComponent(o.deliveryAddress)}`;
+  return null;
+}
+
+/** Hands a delivery to a driver: the driver gets everything needed on WhatsApp; the customer is told. */
+export async function assignDriver(deps: OrderDeps, orderId: string, driver: { userId: string; name: string; waId: string; lastInboundAt: string | null }): Promise<OrderResult> {
+  const before = await deps.repo.orderById(orderId);
+  const problem = guard(before, ["confirmed", "ready"]);
+  if (problem) return { ok: false, message: problem };
+  if (before!.fulfilment !== "delivery") return { ok: false, message: `${before!.orderNo} is for collection, not delivery.` };
+
+  const o = await deps.repo.assignDriver(orderId, driver.userId);
+  const map = mapLink(o);
+  const text = [
+    `🚚 *Delivery ${o.orderNo}* for you`,
+    "",
+    ...o.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`),
+    "",
+    `👤 ${o.customerName}${o.customerWaId ? ` · +${o.customerWaId}` : ""}`,
+    `📍 ${[o.deliveryArea, o.deliveryAddress].filter(Boolean).join(": ") || "Address: ask the customer"}`,
+    ...(map ? [map] : []),
+    `💵 Collect *${formatPula(o.total)}* unless it's on account.`,
+  ].join("\n");
+  const conv = await deps.repo.conversationFor(deps.businessId, driver.waId);
+  const msg = alertMessage({ lastInboundAt: conv.lastInboundAt }, deps.now, deps.shopName, text, [
+    { id: `drv:pick:${o.id}`, title: "📦 Picked up" },
+    { id: `drv:done:${o.id}`, title: "✅ Delivered" },
+  ]);
+  const reached = await deps.sendTo(driver.waId, msg);
+  await tellCustomer(deps, o, `🚚 *${driver.name.split(" ")[0]}* will deliver your order *${o.orderNo}*. We'll let you know when it's on its way.`);
+  return { ok: true, order: o, message: `🚚 ${o.orderNo} assigned to ${driver.name}${reached ? "" : " (couldn't reach them on WhatsApp: tell them yourself)"}.` };
+}
+
+/** Driver collected the goods from the shop: the customer hears it's on its way. */
+export async function driverPickedUp(deps: OrderDeps, orderId: string): Promise<OrderResult> {
+  const r = await updateOrderStatus(deps, orderId, "out_for_delivery");
+  if (r.ok) await deps.repo.markPickedUp(orderId);
+  return r;
+}

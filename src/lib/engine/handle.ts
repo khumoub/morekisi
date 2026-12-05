@@ -3,6 +3,7 @@ import type { LlmProvider } from "@/lib/ai/provider";
 import { toE164 } from "@/lib/phone";
 import { handleOffice } from "@/lib/office";
 import { handleStore } from "@/lib/store";
+import { handleDriver } from "@/lib/driver";
 import { contactSender } from "./contacts";
 import type { Context, Messenger, Party, Repo, WaAccount } from "./types";
 
@@ -74,6 +75,11 @@ export async function handleInbound(deps: EngineDeps, message: InboundMessage): 
     sendTo: (waId, msg) => contacts.sendTo(waId, msg),
     sendFileTo: (waId, file, caption) => contacts.sendFileTo(waId, file, caption),
   };
+
+  if (party.kind === "staff" && party.user.role === "driver") {
+    await handleDriver(ctx);
+    return "office";
+  }
 
   const asShop = party.kind === "customer" || conversation.state.staffTestingShop === true;
   if (asShop) {

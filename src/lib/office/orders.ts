@@ -1,7 +1,7 @@
 import type { Interpretation } from "@/lib/ai/intent";
 import type { Context, OrderInfo, PaymentMethod, PendingAction } from "@/lib/engine/types";
 import { formatPula, parsePula } from "@/lib/money";
-import { acceptOrder, completeOrder, feeUnknown, orderLine, rejectOrder, updateOrderStatus, type OrderDeps, type OrderResult } from "@/lib/orders/service";
+import { acceptOrder, assignDriver, completeOrder, feeUnknown, orderLine, rejectOrder, updateOrderStatus, type OrderDeps, type OrderResult } from "@/lib/orders/service";
 import type { Button } from "@/lib/whatsapp/outbound";
 
 /**
@@ -36,7 +36,9 @@ export function statusButtons(o: OrderInfo): Button[] {
   const ready = { id: `ord:rdy:${o.id}`, title: "📦 Ready" };
   const done = { id: `ord:done:${o.id}`, title: o.fulfilment === "delivery" ? "✅ Delivered" : "✅ Collected" };
   if (o.fulfilment === "delivery") {
-    return o.status === "out_for_delivery" ? [done] : [ready, { id: `ord:out:${o.id}`, title: "🚚 Out for delivery" }, done];
+    if (o.status === "out_for_delivery") return [done];
+    const second = o.driverId ? { id: `ord:out:${o.id}`, title: "🚚 Out for delivery" } : { id: `ord:drv:${o.id}`, title: "🚚 Assign driver" };
+    return [o.status === "ready" ? { id: `ord:out:${o.id}`, title: "🚚 Out for delivery" } : ready, second, done].filter((b, i, all) => all.findIndex((x) => x.id === b.id) === i);
   }
   return o.status === "ready" ? [done, { id: `ord:can:${o.id}`, title: "❌ Cancel order" }] : [ready, done];
 }
@@ -130,6 +132,26 @@ export async function handleOrderButton(ctx: Context, id: string): Promise<boole
     case "paid":
       await report(ctx, await completeOrder(deps(ctx), o.id, userId(ctx), extra as PaymentMethod));
       break;
+    case "drv": {
+      const drivers = await ctx.repo.staffToAlert(ctx.business.id, ["driver"]);
+      if (drivers.length === 0) {
+        await ctx.reply({ type: "text", text: "You haven't added any drivers yet. Add them in the dashboard under Staff with the role *driver*." });
+        break;
+      }
+      await ctx.reply({
+        type: "list",
+        body: `Who is delivering *${o.orderNo}*?`,
+        button: "Choose driver",
+        sections: [{ rows: drivers.slice(0, 10).map((d) => ({ id: `ord:drvset:${o.id}:${d.userId}`, title: d.name })) }],
+      });
+      break;
+    }
+    case "drvset": {
+      const driver = (await ctx.repo.staffToAlert(ctx.business.id, ["driver"])).find((d) => d.userId === extra);
+      if (!driver) await ctx.reply({ type: "text", text: "That driver can't be found." });
+      else await report(ctx, await assignDriver(deps(ctx), o.id, driver));
+      break;
+    }
     default:
       return false;
   }

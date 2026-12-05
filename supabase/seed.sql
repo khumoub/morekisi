@@ -15,6 +15,10 @@ insert into business_users (id, business_id, name, phone, role) values
   ('d1000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'Neo Molefe', '+26771234567', 'owner'),
   ('d1000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'Kago Sello', '+26771234568', 'staff');
 
+-- A delivery driver (WhatsApp only). Added in a separate statement: the 'driver' role comes from a later migration.
+insert into business_users (id, business_id, name, phone, role)
+values ('d1000000-0000-0000-0000-000000000003', 'd0000000-0000-0000-0000-000000000001', 'Thabo Driver', '+26771234570', 'driver');
+
 -- A pretend WhatsApp number, so the shop counts as connected locally.
 insert into wa_accounts (business_id, phone_number_id, waba_id, display_phone)
 values ('d0000000-0000-0000-0000-000000000001', '100000000000001', '200000000000001', '+26771000000');

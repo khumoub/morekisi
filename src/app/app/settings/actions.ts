@@ -8,7 +8,7 @@ import { toE164 } from "@/lib/phone";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
-const roles = ["owner", "manager", "staff"] as const;
+const roles = ["owner", "manager", "staff", "driver"] as const;
 
 // ───────────────────────── Shop settings ─────────────────────────
 export async function saveSettings(_prev: ActionResult, form: FormData): Promise<ActionResult> {

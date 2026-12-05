@@ -8,7 +8,7 @@ import { formatPula } from "@/lib/money";
 import { feeUnknown, ORDER_STATUS_LABEL } from "@/lib/orders/service";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Input, Notice, PageHeader, Select } from "@/components/ui";
-import { accept, complete, reject, setStatus } from "./actions";
+import { accept, assign, complete, reject, setStatus } from "./actions";
 
 export const metadata = { title: "Orders · Morekisi" };
 
@@ -22,7 +22,7 @@ const TONE: Record<OrderInfo["status"], "neutral" | "green" | "amber" | "red"> =
   cancelled: "red",
 };
 
-function OrderCard({ o }: { o: OrderInfo }) {
+function OrderCard({ o, drivers }: { o: OrderInfo; drivers: { userId: string; name: string }[] }) {
   const pending = o.status === "pending_approval";
   const active = ["confirmed", "ready", "out_for_delivery"].includes(o.status);
   return (
@@ -60,6 +60,7 @@ function OrderCard({ o }: { o: OrderInfo }) {
           "🏪 Collection"
         )}
       </p>
+      {o.driverName && <p className="mt-1 text-sm">🧑‍✈️ Driver: {o.driverName}</p>}
       {o.rejectReason && <p className="mt-1 text-sm text-red-700">Reason: {o.rejectReason}</p>}
 
       {pending && (
@@ -73,6 +74,19 @@ function OrderCard({ o }: { o: OrderInfo }) {
             <Input name="reason" placeholder="Reason, e.g. out of stock" required />
           </ActionForm>
         </div>
+      )}
+      {active && o.fulfilment === "delivery" && o.status !== "out_for_delivery" && drivers.length > 0 && (
+        <ActionForm action={assign} submitLabel={o.driverId ? "Change driver" : "Assign driver"} variant="secondary" className="mt-4 flex items-end gap-2">
+          <input type="hidden" name="id" value={o.id} />
+          <Select name="driver" defaultValue={o.driverId ?? ""} className="w-48">
+            <option value="">Choose driver…</option>
+            {drivers.map((d) => (
+              <option key={d.userId} value={d.userId}>
+                {d.name}
+              </option>
+            ))}
+          </Select>
+        </ActionForm>
       )}
       {active && (
         <div className="mt-4 flex flex-wrap items-end gap-3">
@@ -130,6 +144,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     .limit(60);
   const repo = supabaseRepo(adminClient());
   const orders = (await Promise.all((rows ?? []).map((r) => repo.orderById(r.id)))).filter((o): o is OrderInfo => o !== null);
+  const drivers = (await repo.staffToAlert(current.businessId, ["driver"])).map((d) => ({ userId: d.userId, name: d.name }));
 
   const waiting = orders.filter((o) => o.status === "pending_approval");
   const active = orders.filter((o) => ["confirmed", "ready", "out_for_delivery"].includes(o.status));
@@ -154,19 +169,19 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       {waiting.length > 0 && (
         <section className="mb-8">
           <h2 className="mb-3 font-semibold">Waiting for approval ({waiting.length})</h2>
-          <div className="grid gap-4 lg:grid-cols-2">{waiting.map((o) => <OrderCard key={o.id} o={o} />)}</div>
+          <div className="grid gap-4 lg:grid-cols-2">{waiting.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} />)}</div>
         </section>
       )}
       {active.length > 0 && (
         <section className="mb-8">
           <h2 className="mb-3 font-semibold">In progress ({active.length})</h2>
-          <div className="grid gap-4 lg:grid-cols-2">{active.map((o) => <OrderCard key={o.id} o={o} />)}</div>
+          <div className="grid gap-4 lg:grid-cols-2">{active.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} />)}</div>
         </section>
       )}
       {closed.length > 0 && (
         <section>
           <h2 className="mb-3 font-semibold">Recent</h2>
-          <div className="grid gap-4 lg:grid-cols-2">{closed.map((o) => <OrderCard key={o.id} o={o} />)}</div>
+          <div className="grid gap-4 lg:grid-cols-2">{closed.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} />)}</div>
         </section>
       )}
     </>

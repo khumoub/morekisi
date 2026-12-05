@@ -5,7 +5,7 @@ import { getSession } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import type { PaymentMethod } from "@/lib/engine/types";
 import { parsePula } from "@/lib/money";
-import { acceptOrder, completeOrder, rejectOrder, updateOrderStatus, type OrderDeps, type OrderResult } from "@/lib/orders/service";
+import { acceptOrder, assignDriver, completeOrder, rejectOrder, updateOrderStatus, type OrderDeps, type OrderResult } from "@/lib/orders/service";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
 import type { ActionResult } from "@/components/action-form";
 
@@ -70,4 +70,13 @@ export async function complete(_prev: ActionResult, form: FormData): Promise<Act
   const method = String(form.get("method") ?? "");
   if (!METHODS.includes(method)) return { error: "Choose how the customer paid." };
   return done(await completeOrder(p.deps, p.orderId, p.userId, method as PaymentMethod));
+}
+
+export async function assign(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const p = await prepare(form);
+  if (!p) return { error: "Order not found." };
+  const driverId = String(form.get("driver") ?? "");
+  const driver = (await p.deps.repo.staffToAlert(p.deps.businessId, ["driver"])).find((d) => d.userId === driverId);
+  if (!driver) return { error: "Choose a driver." };
+  return done(await assignDriver(p.deps, p.orderId, driver));
 }

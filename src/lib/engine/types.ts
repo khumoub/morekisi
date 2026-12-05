@@ -3,7 +3,8 @@ import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { LlmProvider } from "@/lib/ai/provider";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 
-export type Role = "owner" | "manager" | "staff";
+/** Drivers only use WhatsApp, for the deliveries assigned to them. */
+export type Role = "owner" | "manager" | "staff" | "driver";
 
 export interface Business {
   id: string;
@@ -112,6 +113,10 @@ export interface OrderInfo {
   fulfilment: "delivery" | "collection";
   deliveryArea: string | null;
   deliveryAddress: string | null;
+  deliveryLat: number | null;
+  deliveryLng: number | null;
+  driverId: string | null;
+  driverName: string | null;
   deliveryFee: number;
   itemsTotal: number;
   total: number;
@@ -288,6 +293,12 @@ export interface Repo {
 
   /** Goods for a purchase order arrived (everything as ordered). */
   receivePurchaseOrder(businessId: string, poNo: string, userId: string): Promise<{ ok: true; supplier: string; lines: number } | { ok: false; message: string }>;
+
+  // Drivers
+  assignDriver(orderId: string, driverId: string): Promise<OrderInfo>;
+  driverOrders(driverId: string): Promise<OrderInfo[]>;
+  markPickedUp(orderId: string): Promise<void>;
+  setDeliveryProof(orderId: string, mediaId: string): Promise<void>;
 
   // Alerts and approvals
   staffToAlert(businessId: string, roles: Role[]): Promise<StaffContact[]>;
