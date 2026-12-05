@@ -6,7 +6,7 @@ Morekisi turns a shop's WhatsApp number into its **online shop**, its **customer
 
 The first market is hardware shops and small wholesalers in Botswana. See [`SPEC.md`](SPEC.md) for the full product specification and build plan.
 
-## Status: Phase 1, week 4
+## Status: Phase 1 complete (weeks 1–8)
 
 | Done | |
 |---|---|
@@ -30,7 +30,13 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Dashboard: Sales** (invoice PDFs, void with reason), **Quotations** (PDF, convert to sale), **Customers** (balances, owing filter, account history, statement PDF, credit limits) | `src/app/app/sales`, `quotations`, `customers` |
 | ✅ **Chat simulator** (local): talk to the bot as staff or a customer without WhatsApp | `src/app/app/simulator` |
 | ✅ Staff can't read sale or purchase costs, even through the database API | `0006_quotes_statements.sql` |
-| ⏭️ Next: customers ordering on WhatsApp (cart, checkout) and the order-approval queue | week 5 |
+| ✅ **Customers order on WhatsApp**: browse → quantity → cart → delivery (area fees) or collection → order | `src/lib/store` |
+| ✅ **Order approval**: Accept/Reject on WhatsApp or the Orders page; ready / out for delivery / delivered → invoice to the customer | `src/lib/orders`, `src/app/app/orders` |
+| ✅ **Inbox**: reply to customers from the dashboard, take over from the bot and hand back | `src/app/app/inbox` |
+| ✅ **Owner approvals** for big staff discounts and large credit sales (Approve/Decline on WhatsApp) | `src/lib/office/flows.ts` |
+| ✅ **Cash-up on WhatsApp** with expected vs declared and shortfall alerts | `src/lib/office/flows.ts` |
+| ✅ **Reports** (sales per day, profit, payment methods, staff, best sellers, cash-ups, debtor ageing) and the **evening summary** to owners (`/api/cron/daily`, hourly; or "send now") | `src/app/app/reports`, `src/lib/reports` |
+| ⏭️ Next: Phase 2 (payment links, deliveries, reminders, broadcasts, shop page, voice notes, supplier orders) | |
 
 ## Run it locally with Docker (recommended)
 

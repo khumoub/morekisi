@@ -1,5 +1,6 @@
 import type { Interpretation } from "@/lib/ai/intent";
 import type { Context, PaymentMethod, ProductMatch } from "@/lib/engine/types";
+import { alertStaff } from "@/lib/engine/alerts";
 import { clearWinner } from "@/lib/engine/matching";
 import { parsePula } from "@/lib/money";
 import { renderInvoicePdf, type InvoiceData } from "@/lib/pdf/invoice";
@@ -37,12 +38,14 @@ interface DraftCustomer {
 }
 
 export type Draft =
-  | { kind: "sale"; lines: DraftLine[]; customer: DraftCustomer | null; method: PaymentMethod; methodDefaulted: boolean }
+  | { kind: "sale"; lines: DraftLine[]; customer: DraftCustomer | null; method: PaymentMethod; methodDefaulted: boolean; approvalReason?: string }
   | { kind: "payment"; customer: DraftCustomer | null; amount: number; method: Exclude<PaymentMethod, "credit"> }
   | { kind: "stock_in"; lines: DraftLine[]; supplier: string | null }
   /** A quotation. `customer.isNew` here means "just a name" — no customer record is created. */
-  | { kind: "quote"; lines: DraftLine[]; customer: DraftCustomer | null }
-  | { kind: "quote_accept"; quoteId: string; quoteNo: string; method: PaymentMethod; methodDefaulted: boolean };
+  | { kind: "quote"; lines: DraftLine[]; customer: DraftCustomer | null; approvalReason?: string }
+  | { kind: "quote_accept"; quoteId: string; quoteNo: string; method: PaymentMethod; methodDefaulted: boolean }
+  /** End-of-day takings declared by staff (thebe), for the shop's local date. */
+  | { kind: "cash_up"; date: string; cash: number; card: number; mobile: number };
 
 type Step =
   | { stage: "choose_product"; index: number; options: ResolvedProduct[] }
@@ -106,6 +109,26 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
     return;
   }
 
+  if (it.intent === "cash_up") {
+    const t = it.takings;
+    if (!t || (t.cash === null && t.card === null && t.mobile === null)) {
+      await ctx.reply({
+        type: "text",
+        text: "🧮 Count the till, then send the totals in one message, for example:\n\n*cash up: cash 2,900, card 450, orange money 300*\n\n(mobile money = Orange Money + MyZaka + Smega together)",
+      });
+      return;
+    }
+    const settings = await ctx.repo.shopSettings(ctx.business.id);
+    await advance(ctx, {
+      kind: "cash_up",
+      date: localDate(ctx.now, settings.timezone),
+      cash: toThebe(t.cash) ?? 0,
+      card: toThebe(t.card) ?? 0,
+      mobile: toThebe(t.mobile) ?? 0,
+    });
+    return;
+  }
+
   if (it.intent === "accept_quote") {
     const quoteNo = normaliseQuoteNo(it.quote_no);
     if (!quoteNo) {
@@ -129,6 +152,11 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
       methodDefaulted: it.payment_method === null,
     });
   }
+}
+
+/** YYYY-MM-DD in the shop's time zone. */
+export function localDate(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
 
 /** "12", "qt12", "QT-00012" → "QT-00012" */
@@ -222,32 +250,36 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
     }
   }
 
-  // 3. Rules
+  // 3. Rules: staff need an owner/manager's approval for big discounts and large credit sales
   if (draft.kind === "sale" || draft.kind === "quote") {
     const settings = await repo.shopSettings(business.id);
     const role = ctx.party.kind === "staff" ? ctx.party.user.role : "staff";
-    for (const l of draft.lines) {
-      if (l.unitPrice === null || !l.product || l.unitPrice >= l.product.price) continue;
-      const discountBp = ((l.product.price - l.unitPrice) / l.product.price) * 10000;
-      if (discountBp > settings.maxDiscountBp && role === "staff") {
-        await clear(ctx);
-        await ctx.reply({
-          type: "text",
-          text: `A price of ${formatPula(l.unitPrice)} for *${l.product.name}* is more than ${settings.maxDiscountBp / 100}% below ${formatPula(l.product.price)}. Only the owner or a manager can give that discount.`,
-        });
-        return;
+    const reasons: string[] = [];
+    if (role === "staff") {
+      for (const l of draft.lines) {
+        if (l.unitPrice === null || !l.product || l.unitPrice >= l.product.price) continue;
+        const discountBp = ((l.product.price - l.unitPrice) / l.product.price) * 10000;
+        if (discountBp > settings.maxDiscountBp) {
+          reasons.push(`${formatPula(l.unitPrice)} for ${l.product.name} is more than ${settings.maxDiscountBp / 100}% below ${formatPula(l.product.price)}`);
+        }
+      }
+      if (draft.kind === "sale" && draft.method === "credit" && settings.creditApprovalLimit > 0) {
+        const total = grandTotal(draft.lines.reduce((t, l) => t + lineTotal(l.qty, l.unitPrice ?? l.product!.price), 0), settings);
+        if (total > settings.creditApprovalLimit) reasons.push(`credit sale of ${formatPula(total)} is above the ${formatPula(settings.creditApprovalLimit)} limit`);
       }
     }
+    draft.approvalReason = reasons.length ? reasons.join("; ") : undefined;
   }
 
-  // 4. Summary → Confirm / Cancel
-  const summary = await summarise(ctx, draft);
+  // 4. Summary → Confirm / Cancel (or send for approval)
+  const needsApproval = "approvalReason" in draft && !!draft.approvalReason;
+  const summary = (await summarise(ctx, draft)) + (needsApproval ? `\n\n🔐 Needs the owner's approval: ${draft.approvalReason}.` : "");
   await save(ctx, draft, { stage: "confirm", summary });
   await ctx.reply({
     type: "buttons",
     body: summary,
     buttons: [
-      { id: "pa:yes", title: "✅ Confirm" },
+      { id: "pa:yes", title: needsApproval ? "📨 Ask for approval" : "✅ Confirm" },
       { id: "pa:no", title: "❌ Cancel" },
     ],
   });
@@ -324,6 +356,19 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     ].join("\n");
   }
 
+  if (draft.kind === "cash_up") {
+    return [
+      `🧮 *Cash-up for ${draft.date}*`,
+      "",
+      `Cash: ${formatPula(draft.cash)}`,
+      `Card / EFT: ${formatPula(draft.card)}`,
+      `Mobile money: ${formatPula(draft.mobile)}`,
+      `*Declared ${formatPula(draft.cash + draft.card + draft.mobile)}*`,
+      "",
+      "Confirm to compare with today's recorded sales and payments.",
+    ].join("\n");
+  }
+
   if (draft.kind === "quote_accept") {
     const q = (await repo.findQuote(business.id, draft.quoteNo))!;
     const notes: string[] = [];
@@ -377,7 +422,7 @@ export async function continuePending(ctx: Context, payload: PendingPayload, exp
     case "confirm":
       if (buttonId === "pa:yes" || isYes(text)) {
         await clear(ctx);
-        await execute(ctx, draft);
+        await confirmDraft(ctx, draft, step.summary);
         return true;
       }
       return false;
@@ -429,7 +474,80 @@ export async function answerPending(ctx: Context, payload: PendingPayload, expir
     return;
   }
   await clear(ctx);
-  await execute(ctx, payload.draft);
+  await confirmDraft(ctx, payload.draft, payload.step.summary);
+}
+
+/** Runs a confirmed draft, or sends it to the owner/managers first if it needs approval. */
+async function confirmDraft(ctx: Context, draft: Draft, summary: string): Promise<void> {
+  if ("approvalReason" in draft && draft.approvalReason && ctx.party.kind === "staff") {
+    const requester = ctx.party.user;
+    const { id } = await ctx.repo.createApproval({
+      businessId: ctx.business.id,
+      requestedBy: requester.id,
+      kind: draft.kind,
+      payload: { draft },
+      summary,
+      reason: draft.approvalReason,
+    });
+    const sent = await alertStaff(ctx, {
+      roles: ["owner", "manager"],
+      exceptUserId: requester.id,
+      text: `🔐 *${requester.name}* needs your approval:\n\n${summary.replace(/\n\n🔐 Needs the owner's approval:[\s\S]*$/, "")}\n\nWhy: ${draft.approvalReason}.`,
+      buttons: [
+        { id: `appr:yes:${id}`, title: "✅ Approve" },
+        { id: `appr:no:${id}`, title: "❌ Decline" },
+      ],
+    });
+    await ctx.reply({
+      type: "text",
+      text: sent ? "📨 Sent for approval. You'll get a message here as soon as it's decided." : "⚠️ I couldn't reach an owner or manager for approval. Please ask them directly.",
+    });
+    return;
+  }
+  await execute(ctx, draft);
+}
+
+/**
+ * An owner/manager tapped Approve or Decline. On approval the saved draft runs exactly as the staff
+ * member confirmed it, recorded under their name, and they get the result (e.g. the invoice).
+ */
+export async function decideApproval(ctx: Context, approvalId: string, approve: boolean): Promise<void> {
+  if (ctx.party.kind !== "staff" || ctx.party.user.role === "staff") {
+    await ctx.reply({ type: "text", text: "Only an owner or manager can approve this." });
+    return;
+  }
+  const approver = ctx.party.user;
+  const approval = await ctx.repo.getApproval(approvalId);
+  if (!approval || approval.businessId !== ctx.business.id) {
+    await ctx.reply({ type: "text", text: "That approval request can't be found." });
+    return;
+  }
+  if (!(await ctx.repo.decideApproval(approvalId, approver.id, approve))) {
+    await ctx.reply({ type: "text", text: `This request was already ${approval.status}.` });
+    return;
+  }
+  const requester = await ctx.repo.staffById(approval.requestedBy);
+  if (!requester) {
+    await ctx.reply({ type: "text", text: "The staff member who asked no longer exists." });
+    return;
+  }
+  const first = approval.summary.split("\n")[0].replace(/\*/g, "");
+  if (!approve) {
+    await ctx.sendTo(requester.waId, { type: "text", text: `❌ ${approver.name} didn't approve: ${first}. Nothing was saved.` });
+    await ctx.reply({ type: "text", text: `Declined. ${requester.name} has been told.` });
+    return;
+  }
+  const draft = (approval.payload as { draft: Draft }).draft;
+  if ("approvalReason" in draft) draft.approvalReason = undefined;
+  const asRequester: Context = {
+    ...ctx,
+    party: { kind: "staff", user: { id: requester.userId, name: requester.name, role: requester.role } },
+    reply: async (msg) => void (await ctx.sendTo(requester.waId, msg)),
+    replyFile: async (file, caption) => void (await ctx.sendFileTo(requester.waId, file, caption)),
+  };
+  await ctx.sendTo(requester.waId, { type: "text", text: `✅ ${approver.name} approved: ${first}.` });
+  await execute(asRequester, draft);
+  await ctx.reply({ type: "text", text: `✅ Approved and saved. ${requester.name} has the result.` });
 }
 
 /** One-line description of what's waiting, for the AI's context. */
@@ -507,6 +625,34 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
         type: "text",
         text: `✅ Payment saved (*${receiptNo}*): ${formatPula(draft.amount)} from ${draft.customer!.name}. Balance now *${formatPula(balance)}*.`,
       });
+      return;
+    }
+
+    if (draft.kind === "cash_up") {
+      const r = await repo.submitCashUp({ businessId: business.id, userId, date: draft.date, cash: draft.cash, card: draft.card, mobile: draft.mobile, notes: null });
+      const line = (label: string, declared: number, expected: number) =>
+        `${label}: ${formatPula(declared)} (expected ${formatPula(expected)})${declared !== expected ? (declared < expected ? " ⚠️ short" : " ⬆️ over") : " ✅"}`;
+      const verdict =
+        r.difference === 0 ? "✅ Everything balances." : r.difference < 0 ? `⚠️ *${formatPula(-r.difference)} short.*` : `⬆️ *${formatPula(r.difference)} over.*`;
+      await ctx.reply({
+        type: "text",
+        text: [
+          `🧮 Cash-up saved for ${draft.date}.`,
+          "",
+          line("Cash", draft.cash, r.expectedCash),
+          line("Card / EFT", draft.card, r.expectedCard),
+          line("Mobile money", draft.mobile, r.expectedMobile),
+          "",
+          verdict,
+        ].join("\n"),
+      });
+      if (r.difference !== 0) {
+        await alertStaff(ctx, {
+          roles: ["owner", "manager"],
+          exceptUserId: userId,
+          text: `🧮 Cash-up by ${ctx.party.user.name} for ${draft.date}: ${verdict.replace(/\*/g, "")} Declared ${formatPula(draft.cash + draft.card + draft.mobile)}, expected ${formatPula(r.expectedCash + r.expectedCard + r.expectedMobile)}.`,
+        });
+      }
       return;
     }
 

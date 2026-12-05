@@ -3,7 +3,7 @@ import type { Interpretation } from "@/lib/ai/intent";
 import { AiUnavailableError } from "@/lib/ai/provider";
 import type { Context } from "@/lib/engine/types";
 import { answerBalance, answerQuestion, answerReport, answerStockOrPrice } from "./answers";
-import { answerPending, continuePending, describePending, startDraft, type PendingPayload } from "./flows";
+import { answerPending, continuePending, decideApproval, describePending, startDraft, type PendingPayload } from "./flows";
 import { continueOrderPending, handleOrderButton, handleOrderIntent } from "./orders";
 
 /**
@@ -25,6 +25,7 @@ const NULL_FIELDS = {
   order_no: null,
   order_action: null,
   reason: null,
+  takings: null,
   question: null,
   reply: null,
   language: "en",
@@ -43,6 +44,8 @@ export function parseCommand(text: string): Interpretation {
 
   if (/^(who owes( us)?|debtors|balances)$/.test(t)) return { ...NULL_FIELDS, intent: "customer_balance" };
   if (/^(orders|open orders|new orders|pending orders|any (new )?orders)$/.test(t)) return { ...NULL_FIELDS, intent: "list_orders" };
+  const cashUp = /^(?:cash[\s-]?up|till count|closing)\b[:\s]*(.*)$/.exec(t);
+  if (cashUp) return { ...NULL_FIELDS, intent: "cash_up", takings: parseTakings(cashUp[1]) };
   const orderFirst = /^(accept|reject|cancel)\s+(ord[-\s]*\d+)(?:[,\s]+(?:delivery\s+)?(.+))?$/.exec(t);
   if (orderFirst) {
     const [, action, no, rest] = orderFirst;
@@ -79,6 +82,20 @@ export function parseCommand(text: string): Interpretation {
   return { ...NULL_FIELDS, intent: "unclear" };
 }
 
+/** "cash 2,900 card 450 om 300 myzaka 50" → Pula amounts (mobile money added together). */
+export function parseTakings(text: string): Interpretation["takings"] {
+  const out = { cash: null as number | null, card: null as number | null, mobile: null as number | null };
+  const re = /(cash|card|swipe|eft|transfer|om|orange money|orange|myzaka|my zaka|smega|mobile money|mobile)\s*[:=-]?\s*p?\s*([\d,]+(?:\.\d+)?)(k?)/g;
+  let found = false;
+  for (const m of text.toLowerCase().matchAll(re)) {
+    found = true;
+    const amount = Number(m[2].replace(/,/g, "")) * (m[3] ? 1000 : 1);
+    const key = m[1] === "cash" ? "cash" : ["card", "swipe", "eft", "transfer"].includes(m[1]) ? "card" : "mobile";
+    out[key] = (out[key] ?? 0) + amount;
+  }
+  return found ? out : null;
+}
+
 const HELP = (name: string, shop: string) =>
   `Dumela ${name} 👋 I'm the *${shop}* back office. Just write to me normally, for example:\n\n` +
   "• _sold 20 cement and 5 rebar 12mm to Kabelo on credit_\n" +
@@ -86,6 +103,7 @@ const HELP = (name: string, shop: string) =>
   "• _received 200 cement from Builders Depot at P78_\n" +
   "• _quote Tlotlo 100 bricks and 10 cement_ / _QT-00012 accepted, cash_\n" +
   "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
+  "• _cash up: cash 2900, card 450, orange money 300_\n" +
   "• _how much rebar do we have?_ / _price of IBR sheets_\n" +
   "• _who owes us?_ / _sales today_ / _what sold best this month?_\n\n" +
   "I always show you a summary to *Confirm* before saving anything. Send */shop* to see your WhatsApp shop as a customer.";
@@ -119,8 +137,13 @@ export async function handleOffice(ctx: Context): Promise<void> {
     return;
   }
 
-  // 0. Buttons on order alerts
+  // 0. Buttons on order alerts and approval requests
   if ((c.kind === "button" || c.kind === "list") && (await handleOrderButton(ctx, c.id))) return;
+  if (c.kind === "button" && c.id.startsWith("appr:")) {
+    const [, decision, approvalId] = c.id.split(":");
+    await decideApproval(ctx, approvalId, decision === "yes");
+    return;
+  }
 
   // 1. Answers to something we asked
   const pending = await repo.getPending(user.id);
@@ -173,6 +196,10 @@ export async function handleOffice(ctx: Context): Promise<void> {
     case "stock_in":
     case "create_quote":
     case "accept_quote":
+      await startDraft(ctx, it);
+      return;
+
+    case "cash_up":
       await startDraft(ctx, it);
       return;
 

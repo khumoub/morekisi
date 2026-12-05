@@ -86,6 +86,7 @@ const cases: Case[] = [
   { message: "ord 45 delivered, he paid orange money", expect: { intent: "order_action", order_no: "45", order_action: "delivered", payment_method: "orange_money" } },
   { message: "reject ORD-46 we don't have the sand", expect: { intent: "order_action", order_no: "46", order_action: "reject" } },
   { message: "any new orders?", expect: { intent: "list_orders" } },
+  { message: "cash up: cash 2900, card 450, orange money 300", expect: { intent: "cash_up" } },
   { message: "QT-00012 accepted, cash", expect: { intent: "accept_quote", quote_no: "00012", payment_method: "cash" } },
   { message: "Tlotlo accepted quote 15 on account", expect: { intent: "accept_quote", quote_no: "15", payment_method: "credit" } },
 

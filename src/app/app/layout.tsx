@@ -12,6 +12,7 @@ const nav = [
   { href: "/app/quotations", label: "Quotations", minRole: "staff" },
   { href: "/app/customers", label: "Customers", minRole: "staff" },
   { href: "/app/products", label: "Products", minRole: "staff" },
+  { href: "/app/reports", label: "Reports", minRole: "manager" },
   { href: "/app/settings", label: "Shop settings", minRole: "owner" },
   { href: "/app/settings/staff", label: "Staff", minRole: "owner" },
   { href: "/app/settings/whatsapp", label: "WhatsApp", minRole: "owner" },

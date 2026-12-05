@@ -49,6 +49,7 @@ const NULLS = {
   order_no: null,
   order_action: null,
   reason: null,
+  takings: null,
   question: null,
   reply: null,
   language: "en",

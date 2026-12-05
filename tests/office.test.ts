@@ -138,14 +138,57 @@ describe("recording a sale on WhatsApp", () => {
     expect(shop.lastText()).toContain("How many *cement*?");
   });
 
-  it("blocks big discounts for staff but allows the owner", async () => {
+  it("sends big staff discounts to the owner, who approves; the sale is saved as the staff member's", async () => {
     const msg = "sold 1 cement 42.5 at P50";
     const ai = new FakeAI({ [msg]: { intent: "record_sale", items: [{ product: "Cement 42.5N 50kg", qty: 1, unit_price: 50 }] } });
     const shop = fakeShop({ ai });
     await shop.say(STAFF, msg);
-    expect(shop.lastText()).toContain("Only the owner or a manager can give that discount");
+    expect(shop.lastText()).toContain("🔐 Needs the owner's approval: P50.00 for Cement 42.5N 50kg is more than 10% below P95.00");
+    const btn = shop.last();
+    expect(btn.type === "buttons" && btn.buttons[0].title).toBe("📨 Ask for approval");
+
+    await shop.tap(STAFF, "pa:yes");
+    expect(shop.sales).toHaveLength(0);
+    expect(shop.approvals).toHaveLength(1);
+    expect(shop.sentTo(STAFF).at(-1)).toContain("📨 Sent for approval");
+    expect(shop.sentTo(OWNER).at(-1)).toContain("🔐 *Kago Sello* needs your approval");
+
+    await shop.tap(OWNER, "appr:yes:a1", "✅ Approve");
+    expect(shop.sales).toHaveLength(1);
+    expect(shop.sales[0].items).toEqual([{ productId: "p1", qty: 1, unitPrice: 5000 }]);
+    expect(shop.files.filter((f) => f.to === STAFF).map((f) => f.filename)).toEqual(["INV-00001.pdf"]);
+    expect(shop.sentTo(STAFF).some((t) => t.includes("Neo Molefe approved"))).toBe(true);
+    expect(shop.lastText()).toContain("✅ Approved and saved. Kago Sello has the result.");
+
+    await shop.tap(OWNER, "appr:yes:a1");
+    expect(shop.lastText()).toContain("already approved");
+    expect(shop.sales).toHaveLength(1);
+  });
+
+  it("owner can decline; staff can't approve; the owner's own discount needs no approval", async () => {
+    const msg = "sold 1 cement 42.5 at P50";
+    const ai = new FakeAI({ [msg]: { intent: "record_sale", items: [{ product: "Cement 42.5N 50kg", qty: 1, unit_price: 50 }] } });
+    const shop = fakeShop({ ai });
+    await shop.say(STAFF, msg);
+    await shop.tap(STAFF, "pa:yes");
+    await shop.tap(STAFF, "appr:yes:a1");
+    expect(shop.lastText()).toContain("Only an owner or manager can approve this.");
+    await shop.tap(OWNER, "appr:no:a1");
+    expect(shop.sentTo(STAFF).at(-1)).toContain("didn't approve");
+    expect(shop.sales).toHaveLength(0);
+
     await shop.say(OWNER, msg);
-    expect(shop.lastText()).toContain("1 × Cement 42.5N 50kg @ P50.00 = P50.00");
+    expect(shop.lastText()).not.toContain("approval");
+    await shop.tap(OWNER, "pa:yes");
+    expect(shop.sales).toHaveLength(1);
+  });
+
+  it("large credit sales by staff need approval", async () => {
+    const msg = "sold 60 cement to kabelo on credit";
+    const ai = new FakeAI({ [msg]: { intent: "record_sale", items: [{ product: "Cement 42.5N 50kg", qty: 60, unit_price: null }], customer: "kabelo", payment_method: "credit" } });
+    const shop = fakeShop({ ai });
+    await shop.say(STAFF, msg);
+    expect(shop.lastText()).toContain("credit sale of P5,700.00 is above the P5,000.00 limit");
   });
 
   it("warns when selling more than is in stock", async () => {
@@ -337,5 +380,34 @@ describe("quotations", () => {
     expect(normaliseQuoteNo(parseCommand("quote qt 7 accepted").quote_no)).toBe("QT-00007");
     expect(normaliseQuoteNo("QT-00012")).toBe("QT-00012");
     expect(normaliseQuoteNo(null)).toBeNull();
+  });
+});
+
+describe("cash-up", () => {
+  it("parses the totals people type", async () => {
+    const { parseTakings, parseCommand } = await import("@/lib/office");
+    expect(parseTakings("cash 2,900 card 450 om 300 myzaka 50")).toEqual({ cash: 2900, card: 450, mobile: 350 });
+    expect(parseTakings("cash p1.2k")).toEqual({ cash: 1200, card: null, mobile: null });
+    expect(parseCommand("cash up: cash 2900, card 0, orange money 500")).toMatchObject({ intent: "cash_up", takings: { cash: 2900, card: 0, mobile: 500 } });
+    expect(parseCommand("cashup")).toMatchObject({ intent: "cash_up", takings: null });
+  });
+
+  it("compares declared with expected after confirmation and alerts the owner when short", async () => {
+    const shop = fakeShop();
+    await shop.say(STAFF, "cash up: cash 2,900, card 0, orange money 500");
+    expect(shop.lastText()).toContain("🧮 *Cash-up for 2026-11-11*");
+    expect(shop.lastText()).toContain("*Declared P3,400.00*");
+    expect(shop.lastText()).not.toContain("expected"); // nothing revealed before declaring
+    await shop.tap(STAFF, "pa:yes");
+    expect(shop.cashUps).toEqual([{ cash: 290000, card: 0, mobile: 50000, date: "2026-11-11" }]);
+    expect(shop.sentTo(STAFF).at(-1)).toContain("Cash: P2,900.00 (expected P3,000.00) ⚠️ short");
+    expect(shop.sentTo(STAFF).at(-1)).toContain("⚠️ *P100.00 short.*");
+    expect(shop.sentTo(OWNER).at(-1)).toContain("Cash-up by Kago Sello for 2026-11-11: ⚠️ P100.00 short.");
+  });
+
+  it("asks for the totals when none were given", async () => {
+    const shop = fakeShop();
+    await shop.say(STAFF, "cash up");
+    expect(shop.lastText()).toContain("Count the till");
   });
 });

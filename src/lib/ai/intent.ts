@@ -17,6 +17,7 @@ export const INTENTS = [
   "accept_quote", // "QT-00012 accepted, cash" — turn a quotation into a sale
   "order_action", // "accept ORD-45", "ORD-45 out for delivery", "ORD-45 delivered, paid cash"
   "list_orders", // "any new orders?", "open orders"
+  "cash_up", // "cash up: cash 2900, card 450, orange money 300"
   "check_stock", // "how much rebar do we have"
   "check_price", // "price of 6m IBR sheet"
   "customer_balance", // "who owes us", "Kabelo balance"
@@ -50,6 +51,7 @@ export const interpretationSchema = z.object({
   order_no: z.string().nullable(), // for order_action: "ORD-00045"
   order_action: z.enum(ORDER_ACTIONS).nullable(),
   reason: z.string().nullable(), // for order_action reject/cancel
+  takings: z.object({ cash: z.number().nullable(), card: z.number().nullable(), mobile: z.number().nullable() }).nullable(), // cash_up, Pula
   question: z.string().nullable(), // for "ask": the question restated clearly
   reply: z.string().nullable(), // for "unclear"/"help": what to say back
   language: z.enum(["en", "tn"]), // reply in English or Setswana
@@ -63,7 +65,7 @@ const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type:
 export const interpretationJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "order_action", "reason", "question", "reply", "language"],
+  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "order_action", "reason", "takings", "question", "reply", "language"],
   properties: {
     intent: { type: "string", enum: [...INTENTS] },
     items: {
@@ -88,6 +90,12 @@ export const interpretationJsonSchema = {
     order_no: nullable({ type: "string" }),
     order_action: nullable({ type: "string", enum: [...ORDER_ACTIONS] }),
     reason: nullable({ type: "string" }),
+    takings: nullable({
+      type: "object",
+      additionalProperties: false,
+      required: ["cash", "card", "mobile"],
+      properties: { cash: nullable({ type: "number" }), card: nullable({ type: "number" }), mobile: nullable({ type: "number" }) },
+    }),
     question: nullable({ type: "string" }),
     reply: nullable({ type: "string" }),
     language: { type: "string", enum: ["en", "tn"] },
