@@ -1,5 +1,6 @@
 "use client";
-import { Fragment, useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { BotMessage, formatText } from "@/components/wa-message";
 import type { InboundContent } from "@/lib/whatsapp/inbound";
 import { simHistory, simReset, simSend, type SimMessage, type SimSender } from "./actions";
 
@@ -16,101 +17,6 @@ const SUGGESTIONS: Record<SimSender, string[]> = {
   ],
   customer: ["hi", "do you have cement?", "add 10 bags cement 42.5", "add 2 rebar", "my cart", "checkout", "where is my order", "my balance", "I want to talk to someone"],
 };
-
-/** WhatsApp formatting: *bold*, _italic_, line breaks. */
-function formatText(text: string): ReactNode {
-  return text.split("\n").map((line, i, all) => (
-    <Fragment key={i}>
-      {line.split(/(\*[^*\n]+\*|_[^_\n]+_)/g).map((part, j) =>
-        /^\*[^*]+\*$/.test(part) ? (
-          <strong key={j}>{part.slice(1, -1)}</strong>
-        ) : /^_[^_]+_$/.test(part) ? (
-          <em key={j}>{part.slice(1, -1)}</em>
-        ) : (
-          <Fragment key={j}>{part}</Fragment>
-        ),
-      )}
-      {i < all.length - 1 && <br />}
-    </Fragment>
-  ));
-}
-
-async function openDataUrl(url: string) {
-  // Browsers block opening data: URLs directly; turn it into a blob URL first.
-  const blob = await (await fetch(url)).blob();
-  window.open(URL.createObjectURL(blob), "_blank");
-}
-
-function BotMessage({ m, onReply, disabled }: { m: SimMessage; onReply: (c: InboundContent) => void; disabled: boolean }) {
-  const [listOpen, setListOpen] = useState(false);
-  const p = m.payload;
-  const bubble = "max-w-[85%] rounded-lg rounded-tl-none bg-white px-3 py-2 text-sm shadow-sm dark:bg-neutral-800";
-
-  if (p?.type === "document") {
-    return (
-      <div className={bubble}>
-        <button
-          disabled={!p.link}
-          onClick={() => p.link && openDataUrl(p.link)}
-          className="flex w-full items-center gap-3 rounded-md bg-neutral-100 p-2 text-left hover:bg-neutral-200 dark:bg-neutral-700"
-        >
-          <span className="rounded bg-red-600 px-1.5 py-1 text-[10px] font-bold text-white">PDF</span>
-          <span className="font-medium">{p.filename}</span>
-        </button>
-        {p.caption && <p className="mt-1 text-neutral-600 dark:text-neutral-300">{p.caption}</p>}
-      </div>
-    );
-  }
-
-  const body = p && "body" in p ? p.body : m.text;
-  return (
-    <div className="max-w-[85%]">
-      <div className={bubble}>{formatText(body)}</div>
-      {p?.type === "buttons" && (
-        <div className="mt-1 grid gap-1">
-          {p.buttons.map((b) => (
-            <button
-              key={b.id}
-              disabled={disabled}
-              onClick={() => onReply({ kind: "button", id: b.id, title: b.title })}
-              className="rounded-lg bg-white px-3 py-2 text-sm font-medium text-sky-700 shadow-sm hover:bg-sky-50 disabled:opacity-50 dark:bg-neutral-800 dark:text-sky-400"
-            >
-              {b.title}
-            </button>
-          ))}
-        </div>
-      )}
-      {p?.type === "list" && (
-        <div className="mt-1">
-          <button
-            onClick={() => setListOpen((o) => !o)}
-            className="w-full rounded-lg bg-white px-3 py-2 text-sm font-medium text-sky-700 shadow-sm hover:bg-sky-50 dark:bg-neutral-800 dark:text-sky-400"
-          >
-            ☰ {p.button}
-          </button>
-          {listOpen && (
-            <div className="mt-1 divide-y divide-neutral-100 rounded-lg bg-white shadow-sm dark:divide-neutral-700 dark:bg-neutral-800">
-              {p.sections.flatMap((s) => s.rows).map((r) => (
-                <button
-                  key={r.id}
-                  disabled={disabled}
-                  onClick={() => {
-                    setListOpen(false);
-                    onReply({ kind: "list", id: r.id, title: r.title });
-                  }}
-                  className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50 disabled:opacity-50 dark:hover:bg-neutral-700"
-                >
-                  <span className="block font-medium">{r.title}</span>
-                  {r.description && <span className="block text-xs text-neutral-500">{r.description}</span>}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
 export function SimulatorChat({ aiLabel, myName }: { aiLabel: string; myName: string }) {
   const [as, setAs] = useState<SimSender>("me");

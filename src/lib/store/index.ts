@@ -354,7 +354,7 @@ async function handoverToHuman(ctx: Context, customer: Customer, text: string, r
   await ctx.reply({ type: "text", text });
   await alertStaff(ctx, {
     roles: ["owner", "manager", "staff"],
-    text: `💬 *${customer.name}* (+${ctx.message.from}) ${reason}. Reply to them from the dashboard inbox.`,
+    text: `💬 *${customer.name}* (+${ctx.message.from}) ${reason}. Reply to them from the dashboard: Inbox.`,
   });
 }
 
