@@ -682,6 +682,15 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       return { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) };
     },
 
+    async receivePurchaseOrder(businessId, poNo, userId) {
+      const { data: po } = await db.from("purchase_orders").select("id, status, suppliers(name), purchase_order_items(id)").eq("business_id", businessId).eq("po_no", poNo).maybeSingle();
+      if (!po) return { ok: false, message: `I couldn't find purchase order *${poNo}*.` };
+      if (!["draft", "sent"].includes(po.status)) return { ok: false, message: `${poNo} is already ${po.status}.` };
+      const { error } = await db.rpc("receive_purchase_order", { p_po: po.id, p_user: userId, p_received: null });
+      if (error) return { ok: false, message: error.message };
+      return { ok: true, supplier: (po.suppliers as unknown as { name: string }).name, lines: (po.purchase_order_items as unknown[]).length };
+    },
+
     async staffToAlert(businessId, roles) {
       const { data, error } = await db
         .from("business_users")

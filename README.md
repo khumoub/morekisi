@@ -38,7 +38,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Reports** (sales per day, profit, payment methods, staff, best sellers, cash-ups, debtor ageing) and the **evening summary** to owners (`/api/cron/daily`, hourly; or "send now") | `src/app/app/reports`, `src/lib/reports` |
 | ✅ **Public shop page** (`/s/<shop>`, opt-in) with "Order on WhatsApp" buttons, and printable QR codes for the page and the chat | `src/app/s`, Settings |
 | ✅ **Payment reminders** (automatic every N days above a minimum balance, daytime only) and **promotions** to customer groups with "bought since" tracking; customers reply STOP/START | `src/lib/crm`, `src/app/app/marketing` |
-| ⏭️ Next in Phase 2: supplier orders, driver deliveries, lay-bye and payment links, voice notes | |
+| ✅ **Suppliers and purchase orders**: reorder suggestions from low stock, PURCHASE ORDER PDF sent to the supplier on WhatsApp, receive (incl. short deliveries) → stock and cost prices updated; "received PO-00003" on WhatsApp | `src/app/app/purchases`, `0011_purchasing.sql` |
+| ⏭️ Next in Phase 2: driver deliveries, lay-bye and payment links, voice notes | |
 
 ## Run it locally with Docker (recommended)
 

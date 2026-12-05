@@ -286,6 +286,9 @@ export interface Repo {
   setOrderStatus(orderId: string, status: "ready" | "out_for_delivery" | "cancelled"): Promise<OrderInfo>;
   completeOrder(orderId: string, userId: string, method: PaymentMethod): Promise<{ id: string; invoiceNo: string; total: number }>;
 
+  /** Goods for a purchase order arrived (everything as ordered). */
+  receivePurchaseOrder(businessId: string, poNo: string, userId: string): Promise<{ ok: true; supplier: string; lines: number } | { ok: false; message: string }>;
+
   // Alerts and approvals
   staffToAlert(businessId: string, roles: Role[]): Promise<StaffContact[]>;
   /** Conversation of any contact of the shop (created if needed), for logging messages sent to them. */

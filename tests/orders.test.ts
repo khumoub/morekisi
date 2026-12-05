@@ -93,3 +93,15 @@ describe("staff handling orders on WhatsApp", () => {
     expect(normaliseOrderNo("ord 45")).toBe("ORD-00045");
   });
 });
+
+describe("purchase orders on WhatsApp", () => {
+  it("owner/manager can mark a purchase order received; staff can't", async () => {
+    const shop = fakeShop();
+    await shop.say(OWNER, "received po 1");
+    expect(shop.lastText()).toContain("✅ PO-00001 from Builders Depot received: 2 products added to stock");
+    await shop.say(OWNER, "received PO-00009");
+    expect(shop.lastText()).toContain("couldn't find purchase order *PO-00009*");
+    await shop.say("26771000001", "received PO-00001");
+    expect(shop.lastText()).toContain("Only an owner or manager");
+  });
+});

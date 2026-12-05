@@ -372,6 +372,9 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       o.saleId = sale.id;
       return sale;
     },
+    async receivePurchaseOrder(_b, poNo) {
+      return poNo === "PO-00001" ? { ok: true as const, supplier: "Builders Depot", lines: 2 } : { ok: false as const, message: `I couldn't find purchase order *${poNo}*.` };
+    },
     async staffToAlert(_b, roles) {
       return Object.entries(staff)
         .filter(([, u]) => roles.includes(u.role))

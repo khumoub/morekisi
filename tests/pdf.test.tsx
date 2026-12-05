@@ -53,3 +53,19 @@ describe("quotation PDF", () => {
     if (process.env.QUOTE_OUT) (await import("node:fs")).writeFileSync(process.env.QUOTE_OUT, pdf);
   });
 });
+
+describe("purchase order PDF", () => {
+  it("renders", async () => {
+    const pdf = await renderInvoicePdf({
+      ...SAMPLE_INVOICE,
+      kind: "purchase_order",
+      notes: "Deliver before Friday",
+      business: { ...SAMPLE_INVOICE.business, vat_registered: false },
+      customer: { name: "Builders Depot", phone: "+26739000000", company: null },
+      sale: { ...SAMPLE_INVOICE.sale, invoice_no: "PO-00001", payment_method: null, status: "sent" },
+      balance_after: null,
+    });
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    if (process.env.PO_OUT) (await import("node:fs")).writeFileSync(process.env.PO_OUT, pdf);
+  });
+});

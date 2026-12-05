@@ -137,6 +137,19 @@ export async function handleOffice(ctx: Context): Promise<void> {
     return;
   }
 
+  // Purchase order delivered: "received PO-00003"
+  const po = /^(?:received|receive|got)\s+(po[-\s]*\d+)\s*$/i.exec(text.trim());
+  if (po) {
+    if (user.role === "staff") {
+      await ctx.reply({ type: "text", text: "Only an owner or manager can receive a purchase order. Ask them, or record the stock with e.g. *received 50 cement*." });
+      return;
+    }
+    const poNo = `PO-${po[1].match(/\d+/)![0].padStart(5, "0")}`;
+    const r = await repo.receivePurchaseOrder(business.id, poNo, user.id);
+    await ctx.reply({ type: "text", text: r.ok ? `✅ ${poNo} from ${r.supplier} received: ${r.lines} product${r.lines === 1 ? "" : "s"} added to stock, cost prices updated.` : `⚠️ ${r.message}` });
+    return;
+  }
+
   // 0. Buttons on order alerts and approval requests
   if ((c.kind === "button" || c.kind === "list") && (await handleOrderButton(ctx, c.id))) return;
   if (c.kind === "button" && c.id.startsWith("appr:")) {
