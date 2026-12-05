@@ -57,7 +57,7 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[] } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -77,6 +77,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const lastInbound = new Map<string, string>();
   const optOuts = new Map<string, boolean>();
   const proofs = new Map<string, string>();
+  const paymentLinks: { kind: string; amount: number; targetId: string | null }[] = [];
   const laybys: (LaybyInfo & { lines: { productId: string; qty: number; unitPrice: number }[] })[] = [];
 
   const products: Product[] = [
@@ -203,7 +204,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
         p.available -= it.qty;
         total += Math.round(it.qty * (it.unitPrice ?? p.price));
       }
-      if (input.method === "credit") customers.find((c) => c.id === input.customerId)!.balance += total;
+      const buyer = customers.find((c) => c.id === input.customerId);
+      if (input.method === "credit" && buyer) buyer.balance += total;
       return { id: `s${sales.length}`, invoiceNo: `INV-${String(sales.length).padStart(5, "0")}`, total };
     },
     async recordPayment(input) {
@@ -321,6 +323,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
         createdAt: clock.toISOString(),
         rejectReason: null,
         saleId: null,
+        paidOnline: false,
         items,
       };
       (order as OrderInfo & { productIds: string[] }).productIds = lines.map((l) => l.productId);
@@ -380,6 +383,11 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       o.status = "completed";
       o.saleId = sale.id;
       return sale;
+    },
+    async createPaymentLink(input) {
+      if (!opts.payments) return null;
+      paymentLinks.push(input);
+      return `https://pay.test/PAY-${paymentLinks.length}`;
     },
     async createLayby(input) {
       const lines = input.items.map((i) => ({ productId: i.productId, qty: i.qty, unitPrice: i.unitPrice ?? products.find((p) => p.id === i.productId)!.price }));
@@ -510,5 +518,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, proofs, laybys, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, proofs, laybys, paymentLinks, advance };
 }

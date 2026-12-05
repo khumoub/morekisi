@@ -725,7 +725,7 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
       if (l.customerWaId) {
         await ctx.sendTo(l.customerWaId, {
           type: "text",
-          text: `🗓️ Your lay-bye *${l.laybyNo}* at *${business.name}* is set up.\n${l.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`).join("\n")}\nTotal ${formatPula(l.total)} · paid ${formatPula(l.paid)} · balance ${formatPula(l.total - l.paid)} by ${l.dueDate}.\nWe're keeping the goods for you. 🙏`,
+          text: `🗓️ Your lay-bye *${l.laybyNo}* at *${business.name}* is set up.\n${l.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`).join("\n")}\nTotal ${formatPula(l.total)} · paid ${formatPula(l.paid)} · balance ${formatPula(l.total - l.paid)} by ${l.dueDate}.\nWe're keeping the goods for you. 🙏${await laybyPayLine(ctx, l)}`,
         });
       }
       return;
@@ -847,6 +847,15 @@ Not saved: ${notDone.join(", ")}. Please send those again.`,
     console.error("execute failed", draft.kind, err);
     await ctx.reply({ type: "text", text: "⚠️ Sorry, that couldn't be saved. Nothing was recorded. Please try again." });
   }
+}
+
+/** "Pay instalments online: <link>" for a lay-bye balance, when a payment gateway is set up. */
+async function laybyPayLine(ctx: Context, l: { id: string; laybyNo: string; customerId: string; total: number; paid: number }): Promise<string> {
+  if (l.total - l.paid <= 0) return "";
+  const url = await ctx.repo
+    .createPaymentLink({ businessId: ctx.business.id, customerId: l.customerId, kind: "layby", targetId: l.id, amount: l.total - l.paid, description: `lay-bye ${l.laybyNo}` })
+    .catch(() => null);
+  return url ? `\n💳 Pay online: ${url}` : "";
 }
 
 /** Renders an invoice/quotation PDF and sends it. A failure here never undoes the saved record. */

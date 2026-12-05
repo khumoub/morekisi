@@ -31,6 +31,20 @@ export async function handleDriver(ctx: Context): Promise<void> {
     return o && o.driverId === driver.id ? o : null;
   };
 
+  const finish = async (orderId: string, orderNo: string, customerName: string, total: number, method: PaymentMethod, how: string) => {
+    const r = await completeOrder(deps, orderId, driver.id, method);
+    if (!r.ok) {
+      await ctx.reply({ type: "text", text: `⚠️ ${r.message}` });
+      return;
+    }
+    await repo.savePending(business.id, driver.id, "delivery_proof", { orderId, orderNo });
+    await ctx.reply({ type: "text", text: `✅ ${orderNo} delivered. Invoice ${r.invoice?.invoiceNo} sent to the customer.\n📸 If you can, send a photo of the delivered goods.` });
+    await alertStaff(ctx, {
+      roles: ["owner", "manager"],
+      text: `✅ ${driver.name} delivered *${orderNo}* to ${customerName}: ${formatPula(total)}, ${how}. Invoice ${r.invoice?.invoiceNo}.`,
+    });
+  };
+
   // Photo after a delivery
   if (c.kind === "image") {
     const pending = await repo.getPending(driver.id);
@@ -60,6 +74,10 @@ export async function handleDriver(ctx: Context): Promise<void> {
         );
         return;
       }
+      if (action === "done" && o.paidOnline) {
+        await finish(o.id, o.orderNo, o.customerName, o.total, "credit", "paid online earlier");
+        return;
+      }
       if (action === "done") {
         await ctx.reply({
           type: "list",
@@ -70,17 +88,7 @@ export async function handleDriver(ctx: Context): Promise<void> {
         return;
       }
       if (action === "paid") {
-        const r = await completeOrder(deps, o.id, driver.id, extra as PaymentMethod);
-        if (!r.ok) {
-          await ctx.reply({ type: "text", text: `⚠️ ${r.message}` });
-          return;
-        }
-        await repo.savePending(business.id, driver.id, "delivery_proof", { orderId: o.id, orderNo: o.orderNo });
-        await ctx.reply({ type: "text", text: `✅ ${o.orderNo} delivered. Invoice ${r.invoice?.invoiceNo} sent to the customer.\n📸 If you can, send a photo of the delivered goods.` });
-        await alertStaff(ctx, {
-          roles: ["owner", "manager"],
-          text: `✅ ${driver.name} delivered *${o.orderNo}* to ${o.customerName}: ${formatPula(o.total)}, ${PAY.find((p) => p.id === extra)?.title ?? extra}. Invoice ${r.invoice?.invoiceNo}.`,
-        });
+        await finish(o.id, o.orderNo, o.customerName, o.total, extra as PaymentMethod, PAY.find((p) => p.id === extra)?.title ?? extra);
         return;
       }
     }

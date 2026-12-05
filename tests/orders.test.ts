@@ -149,3 +149,33 @@ describe("drivers", () => {
     expect(shop.sales).toHaveLength(0);
   });
 });
+
+describe("online payment links", () => {
+  it("order confirmations include a pay link; an order paid online completes without asking how it was paid", async () => {
+    const shop = fakeShop({ payments: true });
+    const o = await placeOrder(shop, "collect");
+    await shop.tap(OWNER, `ord:acc:${o.id}`);
+    expect(shop.sentTo(CUSTOMER).at(-1)).toContain("💳 Pay now online: https://pay.test/PAY-1");
+    expect(shop.paymentLinks[0]).toMatchObject({ kind: "order", amount: 285000, targetId: o.id });
+
+    shop.orders[0].paidOnline = true; // the gateway confirmed payment
+    await shop.tap(OWNER, `ord:done:${o.id}`);
+    expect(shop.sales[0]).toMatchObject({ method: "credit" }); // payment already on account → nets to zero
+    expect(shop.lastText()).toContain("completed: invoice");
+  });
+
+  it("no gateway configured → no links", async () => {
+    const shop = fakeShop();
+    const o = await placeOrder(shop, "collect");
+    await shop.tap(OWNER, `ord:acc:${o.id}`);
+    expect(shop.sentTo(CUSTOMER).at(-1)).not.toContain("Pay now");
+  });
+
+  it("customers who owe get a pay link under “my balance”", async () => {
+    const shop = fakeShop({ payments: true });
+    shop.customers.push({ id: `wc-${CUSTOMER}`, name: "Tumelo", balance: 25000, creditLimit: 0 });
+    await shop.say(CUSTOMER, "my balance");
+    expect(shop.lastText()).toContain("You owe *P250.00*");
+    expect(shop.lastText()).toContain("💳 Pay now online: https://pay.test/PAY-1");
+  });
+});

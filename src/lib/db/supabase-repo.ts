@@ -4,6 +4,7 @@ import { contentText, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { Conversation, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InvoiceData } from "@/lib/pdf/invoice";
+import { getGateway } from "@/lib/payments/gateway";
 
 const UNIQUE_VIOLATION = "23505";
 
@@ -29,7 +30,7 @@ function outboundText(msg: OutboundMessage): string {
 }
 
 const ORDER_SELECT =
-  "id, order_no, status, fulfilment, delivery_area, delivery_address, delivery_lat, delivery_lng, delivery_fee, items_total, total, customer_id, created_at, reject_reason, sale_id, driver_id, customers(name, wa_id), driver:business_users!orders_driver_id_fkey(name), order_items(description, qty, unit_price, line_total, id)";
+  "id, order_no, status, fulfilment, delivery_area, delivery_address, delivery_lat, delivery_lng, delivery_fee, items_total, total, customer_id, created_at, reject_reason, sale_id, driver_id, paid_online, customers(name, wa_id), driver:business_users!orders_driver_id_fkey(name), order_items(description, qty, unit_price, line_total, id)";
 
 interface OrderRow {
   id: string;
@@ -49,6 +50,7 @@ interface OrderRow {
   created_at: string;
   reject_reason: string | null;
   sale_id: string | null;
+  paid_online: boolean;
   customers: unknown;
   order_items: unknown;
 }
@@ -78,6 +80,7 @@ function toOrder(r: OrderRow): OrderInfo {
     createdAt: r.created_at,
     rejectReason: r.reject_reason,
     saleId: r.sale_id,
+    paidOnline: r.paid_online,
     items,
   };
 }
@@ -706,6 +709,22 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       if (error) fail("completeOrder", error);
       const sale = data as { id: string; invoice_no: string; total: number };
       return { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) };
+    },
+
+    async createPaymentLink({ businessId, customerId, kind, targetId, amount, description }) {
+      const gateway = getGateway();
+      if (!gateway || amount <= 0) return null;
+      // Reuse an unpaid link for the same thing and amount instead of creating duplicates
+      let q = db.from("payment_requests").select("url").eq("business_id", businessId).eq("customer_id", customerId).eq("kind", kind).eq("amount", amount).eq("status", "pending");
+      q = targetId ? q.eq("target_id", targetId) : q.is("target_id", null);
+      const { data: existing } = await q.not("url", "is", null).limit(1).maybeSingle();
+      if (existing?.url) return existing.url;
+      const ref = `PAY-${crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
+      const { data: c } = await db.from("customers").select("phone").eq("id", customerId).single();
+      const { url, providerRef } = await gateway.createCheckout({ ref, amount, description, customerPhone: c?.phone ?? null });
+      const { error } = await db.from("payment_requests").insert({ business_id: businessId, ref, kind, target_id: targetId, customer_id: customerId, amount, description, provider: gateway.name, provider_ref: providerRef, url });
+      if (error) fail("createPaymentLink", error);
+      return url;
     },
 
     async createLayby({ businessId, userId, customerId, items, deposit, method }) {

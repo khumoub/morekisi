@@ -339,6 +339,7 @@ async function showAccount(ctx: Context, customer: Customer) {
     ctx.repo.customerInvoices(customer.id, 3),
     ctx.repo.customerLaybys(customer.id),
   ]);
+  const payUrl = balance > 0 ? await ctx.repo.createPaymentLink({ businessId: ctx.business.id, customerId: customer.id, kind: "balance", targetId: null, amount: balance, description: "your account balance" }).catch(() => null) : null;
   await ctx.reply({
     type: "text",
     text: [
@@ -347,6 +348,7 @@ async function showAccount(ctx: Context, customer: Customer) {
       ...laybys.map((l) => `🗓️ Lay-bye ${l.laybyNo}: paid ${formatPula(l.paid)} of ${formatPula(l.total)}${l.status === "paid" ? " ✅ ready to collect" : ` (by ${l.dueDate})`}`),
       ...(invoices.length ? ["", "Recent invoices:", ...invoices.map((i) => `• ${i.invoiceNo}: ${formatPula(i.total)}`)] : []),
       ...(balance > 0 ? ["", "Ask us for a statement any time."] : []),
+      ...(payUrl ? [`💳 Pay now online: ${payUrl}`] : []),
     ].join("\n"),
   });
 }

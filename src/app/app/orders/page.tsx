@@ -60,6 +60,11 @@ function OrderCard({ o, drivers }: { o: OrderInfo; drivers: { userId: string; na
           "🏪 Collection"
         )}
       </p>
+      {o.paidOnline && (
+        <p className="mt-1 text-sm">
+          <Badge tone="green">💳 paid online</Badge> <span className="text-neutral-500">recorded automatically on delivery</span>
+        </p>
+      )}
       {o.driverName && <p className="mt-1 text-sm">🧑‍✈️ Driver: {o.driverName}</p>}
       {o.rejectReason && <p className="mt-1 text-sm text-red-700">Reason: {o.rejectReason}</p>}
 

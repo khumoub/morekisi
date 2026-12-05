@@ -30,6 +30,17 @@ export const ORDER_STATUS_LABEL: Record<OrderInfo["status"], string> = {
   cancelled: "cancelled",
 };
 
+/** "💳 Pay now: <link>" when an online payment gateway is set up. */
+async function payLine(deps: OrderDeps, o: OrderInfo): Promise<string[]> {
+  try {
+    const url = await deps.repo.createPaymentLink({ businessId: deps.businessId, customerId: o.customerId, kind: "order", targetId: o.id, amount: o.total, description: `order ${o.orderNo}` });
+    return url ? ["", `💳 Pay now online: ${url}`, "or pay on " + (o.fulfilment === "delivery" ? "delivery." : "collection.")] : [];
+  } catch (err) {
+    console.error("payment link failed", err);
+    return [];
+  }
+}
+
 /** Delivery to an area that isn't on the shop's list: staff must set the fee when accepting. */
 export function feeUnknown(o: OrderInfo): boolean {
   return o.fulfilment === "delivery" && o.deliveryArea === null && o.deliveryFee === 0;
@@ -70,6 +81,7 @@ export async function acceptOrder(deps: OrderDeps, orderId: string, userId: stri
       `*Total ${formatPula(o.total)}*`,
       "",
       o.fulfilment === "delivery" ? "We'll tell you when it's on its way." : "We'll tell you when it's ready to collect.",
+      ...(await payLine(deps, o)),
     ].join("\n"),
   );
   return { ok: true, order: o, message: `✅ ${o.orderNo} accepted (${formatPula(o.total)}). ${o.customerName} has been told.` };
@@ -107,7 +119,9 @@ export async function completeOrder(deps: OrderDeps, orderId: string, userId: st
   const problem = guard(before, ["confirmed", "ready", "out_for_delivery"]);
   if (problem) return { ok: false, message: problem };
 
-  const sale = await deps.repo.completeOrder(orderId, userId, method);
+  // Paid online before delivery: the payment is already on the customer's account, so the sale goes
+  // "on account" and the two cancel out (no money is counted twice).
+  const sale = await deps.repo.completeOrder(orderId, userId, before!.paidOnline ? "credit" : method);
   const o = (await deps.repo.orderById(orderId))!;
   let pdf: Buffer | null = null;
   try {

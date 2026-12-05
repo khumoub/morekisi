@@ -41,7 +41,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Suppliers and purchase orders**: reorder suggestions from low stock, PURCHASE ORDER PDF sent to the supplier on WhatsApp, receive (incl. short deliveries) → stock and cost prices updated; "received PO-00003" on WhatsApp | `src/app/app/purchases`, `0011_purchasing.sql` |
 | ✅ **Driver deliveries**: drivers (WhatsApp only) get assigned deliveries with address, map link and amount to collect; Picked up → Delivered + payment → invoice to the customer; photo proof | `src/lib/driver`, `0012_drivers.sql` |
 | ✅ **Lay-bye**: goods set aside, deposit and instalments (WhatsApp or dashboard, counted in cash-up when paid), collected → invoice; customers see progress under "my account" | `0013_layby.sql`, `src/app/app/laybys` |
-| ⏭️ Next in Phase 2: payment links, voice notes | |
+| ✅ **Online payment links** (gateway plug-in; built-in *test* gateway locally): "Pay now" in order confirmations, "my balance", reminders and lay-byes; paid orders complete automatically; webhook retries are safe; lay-bye overpayments become account credit | `src/lib/payments`, `0014_payment_links.sql` |
+| ⏭️ Next in Phase 2: voice notes | |
 
 ## Run it locally with Docker (recommended)
 

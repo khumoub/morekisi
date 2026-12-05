@@ -1,5 +1,6 @@
 import "server-only";
 import { adminClient } from "@/lib/db/server";
+import { supabaseRepo } from "@/lib/db/supabase-repo";
 import { inServiceWindow, templateSafe } from "@/lib/engine/alerts";
 import { formatPula } from "@/lib/money";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
@@ -124,7 +125,8 @@ export async function sendReminders(businessId: string, now = new Date()): Promi
   const result = { sent: 0, skipped: 0, failed: 0 };
   for (const r of await dueReminders(businessId, now)) {
     const since = r.oldestUnpaid ? new Date(r.oldestUnpaid).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : null;
-    const howToPay = b.invoice_footer ? `You can pay by: ${b.invoice_footer}` : "You can pay at the shop.";
+    const payUrl = await supabaseRepo(db).createPaymentLink({ businessId, customerId: r.id, kind: "balance", targetId: null, amount: r.balance, description: "your account balance" }).catch(() => null);
+    const howToPay = payUrl ? `Pay online: ${payUrl}` : b.invoice_footer ? `You can pay by: ${b.invoice_footer}` : "You can pay at the shop.";
     const text = `Dumela ${r.name.split(" ")[0]} 👋\nA friendly reminder from *${b.name}*: your account balance is *${formatPula(r.balance)}*${since ? ` (since ${since})` : ""}.\n${howToPay}\n\nReply here if you have any questions, or *STOP* to stop reminders.`;
     const msg = simulator()
       ? { type: "text" as const, text }

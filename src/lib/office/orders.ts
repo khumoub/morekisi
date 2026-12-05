@@ -84,6 +84,10 @@ async function askRejectReason(ctx: Context, o: OrderInfo) {
 }
 
 async function askPayment(ctx: Context, o: OrderInfo) {
+  if (o.paidOnline) {
+    await report(ctx, await completeOrder(deps(ctx), o.id, userId(ctx), "credit"));
+    return;
+  }
   await ctx.reply({
     type: "list",
     body: `How did ${o.customerName} pay for *${o.orderNo}* (${formatPula(o.total)})?`,

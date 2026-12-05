@@ -126,6 +126,8 @@ export interface OrderInfo {
   createdAt: string;
   rejectReason: string | null;
   saleId: string | null;
+  /** Paid with an online payment link before delivery/collection. */
+  paidOnline: boolean;
   items: { description: string; qty: number; unitPrice: number; lineTotal: number }[];
 }
 
@@ -306,6 +308,16 @@ export interface Repo {
 
   /** Goods for a purchase order arrived (everything as ordered). */
   receivePurchaseOrder(businessId: string, poNo: string, userId: string): Promise<{ ok: true; supplier: string; lines: number } | { ok: false; message: string }>;
+
+  // Online payments (null when no gateway is configured)
+  createPaymentLink(input: {
+    businessId: string;
+    customerId: string;
+    kind: "balance" | "order" | "layby";
+    targetId: string | null;
+    amount: number;
+    description: string;
+  }): Promise<string | null>;
 
   // Lay-bye
   createLayby(input: {
