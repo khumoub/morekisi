@@ -43,6 +43,12 @@ export function parseCommand(text: string): Interpretation {
   if (/^(hi|hello|dumela|help|menu|start)$/.test(t)) return { ...NULL_FIELDS, intent: "help" };
   if (/^(clock(ed|ing)?[\s-]?in|in|signing in|sign in|ke fitlhile)$/.test(t)) return { ...NULL_FIELDS, intent: "clock_in" };
   if (/^(clock(ed|ing)?[\s-]?out|out|signing (out|off)|sign out|knock(ing)? off|ke a tsamaya)$/.test(t)) return { ...NULL_FIELDS, intent: "clock_out" };
+  const redeem = /^(?:(.+?)\s+redeems?\s+(\d+)?\s*points?|redeem\s+(\d+)?\s*points?\s+(?:for\s+)?(.+))$/.exec(t);
+  if (redeem) {
+    const customer = (redeem[1] ?? redeem[4]).replace(/'s$/, "");
+    const pts = redeem[2] ?? redeem[3];
+    return { ...NULL_FIELDS, intent: "redeem_points", customer, amount: pts ? Number(pts) : null };
+  }
   const mine = /^my (sales|commission)(?: (today|yesterday|this week|last week|this month|last month))?$/.exec(t);
   if (mine) return { ...NULL_FIELDS, intent: "my_sales", period: (mine[2]?.replace(" ", "_") ?? (mine[1] === "commission" ? "this_month" : "today")) as Interpretation["period"] };
 
@@ -151,6 +157,7 @@ const HELP = (name: string, shop: string) =>
   "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
   "• _cash up: cash 2900, card 450, orange money 300_\n" +
   "• _layby for Kabelo: 2 paint, deposit 500 cash_ / _LB-00001 paid 200 cash_ / _LB-00001 collected_\n" +
+  "• _Kabelo redeems 200 points_ (loyalty points become account credit)\n" +
   "• _in_ / _out_ (clock in and out) · _my sales this month_\n" +
   "• _count: cement 48, rebar y12 30_ (after counting the shelves)\n" +
   "• _paid 350 for diesel, cash_ (or send a photo of the receipt)\n" +
@@ -293,6 +300,9 @@ export async function handleOffice(ctx: Context): Promise<void> {
       return;
 
 
+    case "redeem_points":
+      await startDraft(ctx, it);
+      return;
     case "clock_in":
       await clockIn(ctx);
       return;

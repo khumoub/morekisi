@@ -52,8 +52,9 @@ export async function answerBalance(ctx: Context, customer: string | null): Prom
   }
   const lines: string[] = [];
   for (const m of matches.slice(0, 5)) {
-    const { balance, creditLimit } = await repo.customerBalance(m.id);
-    lines.push(`• *${m.name}*: owes ${formatPula(balance)}${creditLimit > 0 ? ` (limit ${formatPula(creditLimit)})` : ""}`);
+    const [{ balance, creditLimit }, lp] = await Promise.all([repo.customerBalance(m.id), repo.customerPoints(business.id, m.id)]);
+    const pts = lp.enabled && lp.points > 0 ? ` · ⭐ ${lp.points} points (${formatPula(lp.points * lp.pointValue)})` : "";
+    lines.push(`• *${m.name}*: ${balance < 0 ? `${formatPula(-balance)} credit` : `owes ${formatPula(balance)}`}${creditLimit > 0 ? ` (limit ${formatPula(creditLimit)})` : ""}${pts}`);
   }
   await ctx.reply({ type: "text", text: lines.join("\n") });
 }

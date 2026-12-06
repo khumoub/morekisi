@@ -18,4 +18,5 @@ export const METHOD_LABEL: Record<string, string> = {
   eft: "EFT",
   credit: "Credit",
   layby: "Lay-bye",
+  loyalty: "Loyalty points",
 };

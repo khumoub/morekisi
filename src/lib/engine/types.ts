@@ -83,7 +83,7 @@ export interface ShopProduct {
   available: number;
 }
 
-export type PaymentMethod = "cash" | "card" | "orange_money" | "myzaka" | "smega" | "eft" | "credit" | "layby";
+export type PaymentMethod = "cash" | "card" | "orange_money" | "myzaka" | "smega" | "eft" | "credit" | "layby" | "loyalty";
 
 export interface ShopSettings {
   vatRegistered: boolean;
@@ -358,6 +358,11 @@ export interface Repo {
   /** Completed sales the person recorded in [from, to), excl. VAT, and their commission rate. */
   staffSales(businessId: string, userId: string, from: Date, to: Date): Promise<{ count: number; salesExcl: number; total: number; commissionBp: number }>;
 
+  // Loyalty
+  customerPoints(businessId: string, customerId: string): Promise<{ enabled: boolean; points: number; pointValue: number; minRedeem: number }>;
+  /** Turns points into account credit. */
+  redeemPoints(input: { businessId: string; userId: string; customerId: string; points: number }): Promise<{ receiptNo: string; value: number; pointsLeft: number; customerWaId: string | null }>;
+
   // Stock counts
   applyStockCount(input: {
     businessId: string;
@@ -378,7 +383,7 @@ export interface Repo {
     payee: string | null;
     amount: number;
     vat: number;
-    method: Exclude<PaymentMethod, "credit" | "layby">;
+    method: Exclude<PaymentMethod, "credit" | "layby" | "loyalty">;
     receiptId: string | null;
   }): Promise<{ expenseNo: string }>;
   /** Expenses (not voided, VAT-inclusive totals) with spent_on in [from, to) as local dates YYYY-MM-DD. */

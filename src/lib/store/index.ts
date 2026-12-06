@@ -58,7 +58,7 @@ export function parseStoreText(text: string): StoreInterpretation | null {
   if (/^(cart|my cart|basket|my basket|view cart)$/.test(t)) return is("view_cart");
   if (/^(checkout|check out|place order|order now|that'?s all|done)$/.test(t)) return is("checkout");
   if (/\b(my orders?|order status|where is my order)\b/.test(t)) return is("order_status");
-  if (/\b(my balance|how much do i owe|my account|my invoices)\b/.test(t)) return is("my_account");
+  if (/\b(my balance|how much do i owe|my account|my invoices|my points|loyalty points)\b/.test(t)) return is("my_account");
 
   const add = /^(?:add|i want|i need|order|buy|ke batla)\s+(\d+(?:\.\d+)?)\s*(?:x\s*)?(?:bags?|pcs|pieces|units)?\s*(?:of\s+)?(.+)$/.exec(t);
   if (add) return is("add_to_cart", { items: [{ product: add[2], qty: Number(add[1]) }] });
@@ -334,10 +334,11 @@ async function showOrders(ctx: Context, customer: Customer) {
 }
 
 async function showAccount(ctx: Context, customer: Customer) {
-  const [{ balance }, invoices, laybys] = await Promise.all([
+  const [{ balance }, invoices, laybys, lp] = await Promise.all([
     ctx.repo.customerBalance(customer.id),
     ctx.repo.customerInvoices(customer.id, 3),
     ctx.repo.customerLaybys(customer.id),
+    ctx.repo.customerPoints(ctx.business.id, customer.id),
   ]);
   const payUrl = balance > 0 ? await ctx.repo.createPaymentLink({ businessId: ctx.business.id, customerId: customer.id, kind: "balance", targetId: null, amount: balance, description: "your account balance" }).catch(() => null) : null;
   await ctx.reply({
@@ -345,6 +346,11 @@ async function showAccount(ctx: Context, customer: Customer) {
     text: [
       `👤 *${customer.name}*`,
       balance > 0 ? `You owe *${formatPula(balance)}*.` : balance < 0 ? `You have *${formatPula(-balance)}* credit with us.` : "Your account is fully paid. 🎉",
+      ...(lp.enabled
+        ? [
+            `⭐ Loyalty points: *${lp.points}* (worth ${formatPula(lp.points * lp.pointValue)})${lp.points >= lp.minRedeem ? ". Ask at the counter to use them." : `. From ${lp.minRedeem} points you can use them.`}`,
+          ]
+        : []),
       ...laybys.map((l) => `🗓️ Lay-bye ${l.laybyNo}: paid ${formatPula(l.paid)} of ${formatPula(l.total)}${l.status === "paid" ? " ✅ ready to collect" : ` (by ${l.dueDate})`}`),
       ...(invoices.length ? ["", "Recent invoices:", ...invoices.map((i) => `• ${i.invoiceNo}: ${formatPula(i.total)}`)] : []),
       ...(balance > 0 ? ["", "Ask us for a statement any time."] : []),

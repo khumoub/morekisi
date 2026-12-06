@@ -891,6 +891,26 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       };
     },
 
+    async customerPoints(businessId, customerId) {
+      const [b, p] = await Promise.all([
+        db.from("businesses").select("loyalty_enabled, loyalty_point_value, loyalty_min_redeem").eq("id", businessId).single(),
+        db.from("customer_points").select("points").eq("customer_id", customerId).maybeSingle(),
+      ]);
+      if (b.error) fail("customerPoints", b.error);
+      return { enabled: b.data.loyalty_enabled, points: Number(p.data?.points ?? 0), pointValue: Number(b.data.loyalty_point_value), minRedeem: Number(b.data.loyalty_min_redeem) };
+    },
+
+    async redeemPoints({ businessId, userId, customerId, points }) {
+      const { data, error } = await db.rpc("redeem_points", { p_business: businessId, p_customer: customerId, p_points: points, p_user: userId });
+      if (error) fail("redeemPoints", error);
+      const pay = data as { receipt_no: string; amount: number };
+      const [left, c] = await Promise.all([
+        db.from("customer_points").select("points").eq("customer_id", customerId).maybeSingle(),
+        db.from("customers").select("wa_id").eq("id", customerId).single(),
+      ]);
+      return { receiptNo: pay.receipt_no, value: Number(pay.amount), pointsLeft: Number(left.data?.points ?? 0), customerWaId: c.data?.wa_id ?? null };
+    },
+
     async clockIn(businessId, userId) {
       const { data, error } = await db.rpc("clock_in", { p_business: businessId, p_user: userId }).single();
       if (error) fail("clockIn", error);

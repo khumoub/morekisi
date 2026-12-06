@@ -48,7 +48,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Stock counts**: "count: cement 48, rebar y12 30" on WhatsApp shows counted vs system, then adjusts stock; staff counts that change stock need an owner/manager's approval; dashboard count sheet; history with the value of differences at cost | `0016_stock_counts.sql`, `src/app/app/products/count` |
 | ✅ **Staff time and commission**: "in" / "out" on WhatsApp (clock-out shows hours and the day's sales), "my sales this month" with commission; Reports → Staff shows who's at work, days, hours, sales and commission per person; owners set commission %; managers can clock out someone who forgot | `0017_staff_time.sql`, `src/lib/office/staff-time.ts`, `src/app/app/reports/staff` |
 | ✅ **Accounting export**: sales, sales lines, money received and expenses as CSV for any date range (Excel/Sage/QuickBooks/Pastel-friendly, formula-safe), plus a VAT summary (output VAT on sales − input VAT on expense slips) | `src/lib/reports/export.ts`, `src/app/app/reports/export` |
-| ⏳ Phase 3 next: loyalty, branches and transfers | |
+| ✅ **Loyalty points** (opt-in, Shop settings): earned on money customers actually pay (paid sales, account and lay-bye payments, online payments; taken back if a sale is voided); "Kabelo redeems 200 points" turns them into account credit and tells the customer; points in balances and the customer's "my account" | `0018_loyalty.sql` |
+| ⏳ Phase 3 next: branches and stock transfers | |
 
 ## Run it locally with Docker (recommended)
 

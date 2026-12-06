@@ -129,6 +129,30 @@ export default async function SettingsPage() {
         </Card>
 
         <Card>
+          <h2 className="mb-1 font-semibold">Loyalty points</h2>
+          <p className="mb-4 text-sm text-neutral-500">
+            Customers earn points on money they pay (not on credit until it&apos;s paid). Staff redeem them on WhatsApp, e.g. “Kabelo redeems 200 points”: the value is credited to the customer&apos;s account. Customers see their points under “my account”.
+          </p>
+          <div className="mb-4">
+            <Checkbox name="loyalty_enabled" label="Run a loyalty programme" defaultChecked={b.loyalty_enabled} />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Points per P10 paid">
+              <Input name="loyalty_points_per_10" inputMode="decimal" defaultValue={String(b.loyalty_points_per_10)} />
+            </Field>
+            <Field label="Value of 1 point (P)">
+              <Input name="loyalty_point_value" inputMode="decimal" defaultValue={(Number(b.loyalty_point_value) / 100).toFixed(2)} />
+            </Field>
+            <Field label="Minimum points to redeem">
+              <Input name="loyalty_min_redeem" inputMode="numeric" defaultValue={String(b.loyalty_min_redeem)} />
+            </Field>
+          </div>
+          <p className="mt-2 text-xs text-neutral-500">
+            Now: {String(b.loyalty_points_per_10)} point(s) per P10 × P{(Number(b.loyalty_point_value) / 100).toFixed(2)} = {((Number(b.loyalty_points_per_10) * Number(b.loyalty_point_value)) / 10).toFixed(1)}% back to customers.
+          </p>
+        </Card>
+
+        <Card>
           <h2 className="mb-4 font-semibold">Owner controls</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Credit sales above this need your approval (P)">

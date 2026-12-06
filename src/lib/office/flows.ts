@@ -45,6 +45,8 @@ export type Draft =
   | { kind: "sale"; lines: DraftLine[]; customer: DraftCustomer | null; method: PaymentMethod; methodDefaulted: boolean; approvalReason?: string }
   | { kind: "payment"; customer: DraftCustomer | null; amount: number; method: Exclude<PaymentMethod, "credit"> }
   | { kind: "stock_in"; lines: DraftLine[]; supplier: string | null }
+  /** Loyalty points → credit on the customer's account. `points` null = all they have. */
+  | { kind: "redeem"; customer: DraftCustomer | null; points: number | null }
   /** Shelf count: `qty` is the number counted. Staff counts that change stock need approval. */
   | { kind: "stock_count"; lines: DraftLine[]; approvalReason?: string; approvedBy?: string }
   /** A quotation. `customer.isNew` here means "just a name" — no customer record is created. */
@@ -70,7 +72,7 @@ export type Draft =
       receiptId: string | null;
     };
 
-type ExpenseMethod = Exclude<PaymentMethod, "credit" | "layby">;
+type ExpenseMethod = Exclude<PaymentMethod, "credit" | "layby" | "loyalty">;
 
 type Step =
   | { stage: "choose_product"; index: number; options: ResolvedProduct[] }
@@ -98,6 +100,12 @@ const toResolved = (m: ProductMatch): ResolvedProduct => ({
 // ───────────────────────── Starting a draft from the AI's interpretation ─────────────────────────
 
 export async function startDraft(ctx: Context, it: Interpretation): Promise<void> {
+  if (it.intent === "redeem_points") {
+    const points = it.amount !== null && it.amount > 0 ? Math.floor(it.amount) : null;
+    await advance(ctx, { kind: "redeem", customer: it.customer ? { text: it.customer, id: null, name: null, isNew: false } : null, points });
+    return;
+  }
+
   if (it.intent === "stock_count") {
     if (it.items.length === 0) {
       await ctx.reply({
@@ -402,7 +410,7 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
   }
 
   // 2. Customer
-  if (draft.kind === "sale" || draft.kind === "payment" || draft.kind === "quote" || draft.kind === "layby") {
+  if (draft.kind === "sale" || draft.kind === "payment" || draft.kind === "quote" || draft.kind === "layby" || draft.kind === "redeem") {
     const c = draft.customer;
     if (c && !c.id && !c.isNew) {
       const matches = await repo.matchCustomers(business.id, c.text);
@@ -412,7 +420,7 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
         c.id = pick.id;
         c.name = pick.name;
       } else if (matches.length === 0) {
-        if (draft.kind === "payment") {
+        if (draft.kind === "payment" || draft.kind === "redeem") {
           await clear(ctx);
           await ctx.reply({ type: "text", text: `I couldn't find a customer called *${c.text}*. Check the name and send it again.` });
           return;
@@ -429,12 +437,12 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
         return;
       }
     }
-    const needsCustomer = draft.kind === "payment" || draft.kind === "layby" || (draft.kind === "sale" && draft.method === "credit");
+    const needsCustomer = draft.kind === "payment" || draft.kind === "layby" || draft.kind === "redeem" || (draft.kind === "sale" && draft.method === "credit");
     if (needsCustomer && !draft.customer) {
       await save(ctx, draft, { stage: "need_customer" });
       await ctx.reply({
         type: "text",
-        text: draft.kind === "payment" ? "Which customer paid? Reply with their name." : draft.kind === "layby" ? "Who is this lay-bye for? Reply with the customer's name." : "Who is this credit sale for? Reply with the customer's name.",
+        text: draft.kind === "payment" ? "Which customer paid? Reply with their name." : draft.kind === "redeem" ? "Whose points? Reply with the customer's name." : draft.kind === "layby" ? "Who is this lay-bye for? Reply with the customer's name." : "Who is this credit sale for? Reply with the customer's name.",
       });
       return;
     }
@@ -459,6 +467,25 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
       }
     }
     draft.approvalReason = reasons.length ? reasons.join("; ") : undefined;
+  }
+
+  if (draft.kind === "redeem") {
+    const lp = await repo.customerPoints(business.id, draft.customer!.id!);
+    const problem = !lp.enabled
+      ? "The loyalty programme is switched off. The owner can switch it on under Shop settings."
+      : lp.points < lp.minRedeem
+        ? `*${draft.customer!.name}* has ${lp.points} point${lp.points === 1 ? "" : "s"}; at least ${lp.minRedeem} are needed to redeem.`
+        : draft.points !== null && draft.points > lp.points
+          ? `*${draft.customer!.name}* only has ${lp.points} points.`
+          : draft.points !== null && draft.points < lp.minRedeem
+            ? `At least ${lp.minRedeem} points must be redeemed at a time.`
+            : null;
+    if (problem) {
+      await clear(ctx);
+      await ctx.reply({ type: "text", text: `⭐ ${problem}` });
+      return;
+    }
+    draft.points ??= lp.points;
   }
 
   if (draft.kind === "stock_count") {
@@ -542,6 +569,20 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
       `Method: ${METHOD_LABEL[draft.method]}`,
       `Balance: ${formatPula(balance)} → *${formatPula(balance - draft.amount)}*`,
       ...(draft.amount > balance ? ["", "⚠️ This is more than they owe; the extra stays as credit on their account."] : []),
+    ].join("\n");
+  }
+
+  if (draft.kind === "redeem") {
+    const [lp, bal] = await Promise.all([repo.customerPoints(business.id, draft.customer!.id!), repo.customerBalance(draft.customer!.id!)]);
+    const value = draft.points! * lp.pointValue;
+    const after = bal.balance - value;
+    return [
+      `⭐ *Redeem points: ${draft.customer!.name}*`,
+      "",
+      `Points: ${lp.points} → ${lp.points - draft.points!}`,
+      `Credit to their account: *${formatPula(value)}*`,
+      `Account: ${bal.balance > 0 ? `owes ${formatPula(bal.balance)}` : bal.balance < 0 ? `${formatPula(-bal.balance)} credit` : "nothing owed"} → ${after > 0 ? `owes ${formatPula(after)}` : after < 0 ? `*${formatPula(-after)} credit*` : "nothing owed"}`,
+      ...(after < 0 ? ["", "To use the credit now, record their purchase *on credit*."] : []),
     ].join("\n");
   }
 
@@ -1006,6 +1047,18 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
           roles: ["owner", "manager"],
           exceptUserId: userId,
           text: `🧮 Cash-up by ${ctx.party.user.name} for ${draft.date}: ${verdict.replace(/\*/g, "")} Declared ${formatPula(draft.cash + draft.card + draft.mobile)}, expected ${formatPula(r.expectedCash + r.expectedCard + r.expectedMobile)}.`,
+        });
+      }
+      return;
+    }
+
+    if (draft.kind === "redeem") {
+      const r = await repo.redeemPoints({ businessId: business.id, userId, customerId: draft.customer!.id!, points: draft.points! });
+      await ctx.reply({ type: "text", text: `✅ ${draft.points} points redeemed for *${draft.customer!.name}*: ${formatPula(r.value)} credited (${r.receiptNo}). ${r.pointsLeft} points left.` });
+      if (r.customerWaId) {
+        await ctx.sendTo(r.customerWaId, {
+          type: "text",
+          text: `⭐ You used ${draft.points} loyalty points at ${business.name}: *${formatPula(r.value)}* has been added to your account. You have ${r.pointsLeft} points left. Thank you for shopping with us!`,
         });
       }
       return;

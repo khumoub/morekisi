@@ -29,11 +29,22 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
   const time = str(form, "daily_report_time") || "18:00";
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { error: "Evening summary time must look like 18:00." };
 
+  const perTen = Number(str(form, "loyalty_points_per_10") || "1");
+  const pointValue = parsePula(str(form, "loyalty_point_value") || "0.10");
+  const minRedeem = Number(str(form, "loyalty_min_redeem") || "100");
+  if (!Number.isFinite(perTen) || perTen < 0 || perTen > 100) return { error: "Loyalty: points per P10 must be between 0 and 100." };
+  if (pointValue === null) return { error: "Loyalty: the value of a point must be an amount, like 0.10." };
+  if (!Number.isInteger(minRedeem) || minRedeem < 1) return { error: "Loyalty: the minimum to redeem must be a whole number of points." };
+
   const db = await userClient();
   const { error } = await db
     .from("businesses")
     .update({
       name,
+      loyalty_enabled: form.get("loyalty_enabled") === "on",
+      loyalty_points_per_10: perTen,
+      loyalty_point_value: pointValue,
+      loyalty_min_redeem: minRedeem,
       trading_name: str(form, "trading_name") || null,
       address: str(form, "address") || null,
       phone: str(form, "phone") || null,

@@ -18,7 +18,7 @@ export const EXPORTS = {
 export type ExportKind = keyof typeof EXPORTS;
 
 const METHOD: Record<string, string> = {
-  cash: "Cash", card: "Card", orange_money: "Orange Money", myzaka: "MyZaka", smega: "Smega", eft: "EFT", credit: "Credit", layby: "Lay-bye",
+  cash: "Cash", card: "Card", orange_money: "Orange Money", myzaka: "MyZaka", smega: "Smega", eft: "EFT", credit: "Credit", layby: "Lay-bye", loyalty: "Loyalty points",
 };
 
 /** [from, to) as local dates → timestamps in the shop's time zone. */

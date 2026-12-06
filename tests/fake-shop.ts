@@ -84,6 +84,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const orders: OrderInfo[] = [];
   const approvals: { id: string; businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; reason: string; status: string }[] = [];
   const cashUps: { cash: number; card: number; mobile: number; date: string }[] = [];
+  const loyalty = { enabled: true, points: { c1: 340 } as Record<string, number> };
   const saleUsers: string[] = []; // who recorded each sale (same order as `sales`)
   const shifts: { userId: string; from: Date; to: Date | null }[] = [];
   const commissionBp: Record<string, number> = { u1: 250 };
@@ -496,6 +497,16 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       const expectedCash = 300000, expectedCard = 0, expectedMobile = 50000;
       return { expectedCash, expectedCard, expectedMobile, difference: input.cash + input.card + input.mobile - (expectedCash + expectedCard + expectedMobile) };
     },
+    async customerPoints(_b, customerId) {
+      return { enabled: loyalty.enabled, points: loyalty.points[customerId] ?? 0, pointValue: 10, minRedeem: 100 };
+    },
+    async redeemPoints(input) {
+      loyalty.points[input.customerId] -= input.points;
+      const c = customers.find((x) => x.id === input.customerId)!;
+      c.balance -= input.points * 10;
+      payments.push({ customerId: input.customerId, amount: input.points * 10, method: "loyalty" });
+      return { receiptNo: "RCPT-00042", value: input.points * 10, pointsLeft: loyalty.points[input.customerId], customerWaId: input.customerId === "c1" ? "26772000001" : null };
+    },
     async clockIn(_b, userId) {
       const open = shifts.find((s) => s.userId === userId && !s.to);
       if (open) return { at: open.from, started: false };
@@ -592,5 +603,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
 }
