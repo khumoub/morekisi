@@ -41,6 +41,12 @@ export function parseCommand(text: string): Interpretation {
   const t = text.trim().toLowerCase().replace(/[?!.]+$/, "");
   if (/^(hi|hello|dumela|help|menu|start)$/.test(t)) return { ...NULL_FIELDS, intent: "help" };
 
+  const count = /^(?:stock[\s-]?count|stock[\s-]?take|count(?:ed)?)\b\s*[:\-]?\s*(.*)$/.exec(t);
+  if (count) {
+    const items = count[1] ? parseCountItems(count[1]) : [];
+    if (items) return { ...NULL_FIELDS, intent: "stock_count", items };
+  }
+
   const stock = /^(?:stock|check stock|how (?:much|many)(?: of)?|do we have|re na le)\s+(.+?)(?:\s+(?:do we have|left|in stock))?$/.exec(t);
   if (stock) return { ...NULL_FIELDS, intent: "check_stock", items: [{ product: stock[1], qty: null, unit_price: null }] };
 
@@ -103,6 +109,20 @@ export function parseCommand(text: string): Interpretation {
   return { ...NULL_FIELDS, intent: "unclear" };
 }
 
+/** "cement 48, rebar y12 30 and 5 river sand" → items with the counted quantity; null if a part has no number. */
+export function parseCountItems(text: string): Interpretation["items"] | null {
+  const parts = text.split(/\s*(?:,|;|\n|\band\b)\s*/).filter(Boolean);
+  const items: Interpretation["items"] = [];
+  for (const part of parts) {
+    const after = /^(.+?)(?:\s*[:=×]\s*|\s+x\s*|\s+)(\d+(?:\.\d+)?)\s*(?:pcs|bags?|units?)?$/.exec(part);
+    const before = /^(\d+(?:\.\d+)?)\s*(?:x\s*)?(.+)$/.exec(part);
+    const m = after ? { product: after[1], qty: Number(after[2]) } : before ? { product: before[2], qty: Number(before[1]) } : null;
+    if (!m || !/[a-z]/.test(m.product)) return null;
+    items.push({ product: m.product.trim(), qty: m.qty, unit_price: null });
+  }
+  return items;
+}
+
 /** "cash 2,900 card 450 om 300 myzaka 50" → Pula amounts (mobile money added together). */
 export function parseTakings(text: string): Interpretation["takings"] {
   const out = { cash: null as number | null, card: null as number | null, mobile: null as number | null };
@@ -126,6 +146,7 @@ const HELP = (name: string, shop: string) =>
   "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
   "• _cash up: cash 2900, card 450, orange money 300_\n" +
   "• _layby for Kabelo: 2 paint, deposit 500 cash_ / _LB-00001 paid 200 cash_ / _LB-00001 collected_\n" +
+  "• _count: cement 48, rebar y12 30_ (after counting the shelves)\n" +
   "• _paid 350 for diesel, cash_ (or send a photo of the receipt)\n" +
   "• _how much rebar do we have?_ / _price of IBR sheets_\n" +
   "• _who owes us?_ / _sales today_ / _what sold best this month?_\n\n" +
@@ -267,6 +288,7 @@ export async function handleOffice(ctx: Context): Promise<void> {
 
 
     case "record_expense":
+    case "stock_count":
       await startDraft(ctx, it);
       return;
 

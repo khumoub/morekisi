@@ -84,6 +84,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const orders: OrderInfo[] = [];
   const approvals: { id: string; businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; reason: string; status: string }[] = [];
   const cashUps: { cash: number; card: number; mobile: number; date: string }[] = [];
+  const stockCounts: { countNo: string; userId: string; approvedBy: string | null; items: { productId: string; counted: number }[] }[] = [];
   const receipts: { id: string; userId: string; mimeType: string; size: number }[] = [];
   const expenses: { expenseNo: string; userId: string; date: string; category: string; description: string; payee: string | null; amount: number; vat: number; method: string; receiptId: string | null }[] = [];
   const lastInbound = new Map<string, string>();
@@ -491,6 +492,21 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       const expectedCash = 300000, expectedCard = 0, expectedMobile = 50000;
       return { expectedCash, expectedCard, expectedMobile, difference: input.cash + input.card + input.mobile - (expectedCash + expectedCard + expectedMobile) };
     },
+    async applyStockCount(input) {
+      const countNo = `SC-${String(stockCounts.length + 1).padStart(5, "0")}`;
+      stockCounts.push({ countNo, userId: input.userId, approvedBy: input.approvedBy, items: input.items });
+      let value = 0;
+      const lines = input.items.map((i) => {
+        const p = products.find((x) => x.id === i.productId)!;
+        const system = p.onHand;
+        const variance = i.counted - system;
+        p.onHand += variance;
+        p.available += variance;
+        value += Math.round(variance * p.price * 0.8); // fake cost = 80% of price
+        return { name: p.name, system, counted: i.counted, variance };
+      });
+      return { countNo, varianceValue: value, lines };
+    },
     async saveReceipt(_b, userId, data, mimeType) {
       receipts.push({ id: `rc${receipts.length + 1}`, userId, mimeType, size: data.length });
       return `rc${receipts.length}`;
@@ -555,5 +571,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
 }

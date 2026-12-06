@@ -891,6 +891,25 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       };
     },
 
+    async applyStockCount({ businessId, userId, approvedBy, items }) {
+      const { data, error } = await db.rpc("apply_stock_count", {
+        p_business: businessId,
+        p_user: userId,
+        p_items: items.map((i) => ({ product_id: i.productId, counted: i.counted })),
+        p_channel: "whatsapp",
+        p_approved_by: approvedBy,
+      });
+      if (error) fail("applyStockCount", error);
+      const c = data as { id: string; count_no: string; variance_value: number };
+      const { data: rows, error: e2 } = await db.from("stock_count_items").select("description, system_qty, counted_qty, variance").eq("count_id", c.id).order("id");
+      if (e2) fail("applyStockCount", e2);
+      return {
+        countNo: c.count_no,
+        varianceValue: Number(c.variance_value),
+        lines: (rows ?? []).map((r) => ({ name: r.description, system: Number(r.system_qty), counted: Number(r.counted_qty), variance: Number(r.variance) })),
+      };
+    },
+
     async saveReceipt(businessId, userId, data, mimeType) {
       const { data: row, error } = await db
         .from("receipts")

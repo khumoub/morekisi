@@ -21,6 +21,8 @@ interface ResolvedProduct {
   unit: string;
   price: number;
   available: number;
+  /** Physically in the shop (available + set aside for orders/lay-byes). */
+  onHand?: number;
   trackStock: boolean;
 }
 
@@ -43,6 +45,8 @@ export type Draft =
   | { kind: "sale"; lines: DraftLine[]; customer: DraftCustomer | null; method: PaymentMethod; methodDefaulted: boolean; approvalReason?: string }
   | { kind: "payment"; customer: DraftCustomer | null; amount: number; method: Exclude<PaymentMethod, "credit"> }
   | { kind: "stock_in"; lines: DraftLine[]; supplier: string | null }
+  /** Shelf count: `qty` is the number counted. Staff counts that change stock need approval. */
+  | { kind: "stock_count"; lines: DraftLine[]; approvalReason?: string; approvedBy?: string }
   /** A quotation. `customer.isNew` here means "just a name" — no customer record is created. */
   | { kind: "quote"; lines: DraftLine[]; customer: DraftCustomer | null; approvalReason?: string }
   | { kind: "quote_accept"; quoteId: string; quoteNo: string; method: PaymentMethod; methodDefaulted: boolean }
@@ -87,12 +91,30 @@ const toResolved = (m: ProductMatch): ResolvedProduct => ({
   unit: m.unit,
   price: m.price,
   available: m.available,
+  onHand: m.onHand,
   trackStock: m.trackStock,
 });
 
 // ───────────────────────── Starting a draft from the AI's interpretation ─────────────────────────
 
 export async function startDraft(ctx: Context, it: Interpretation): Promise<void> {
+  if (it.intent === "stock_count") {
+    if (it.items.length === 0) {
+      await ctx.reply({
+        type: "text",
+        text: "📋 Count what's on the shelves (including goods set aside for orders and lay-byes), then send the numbers in one message, for example:\n\n*count: cement 48, rebar y12 30, river sand 3*",
+      });
+      return;
+    }
+    const missing = it.items.find((i) => i.qty === null || i.qty < 0);
+    if (missing) {
+      await ctx.reply({ type: "text", text: `How many *${missing.product}* did you count? Please send the whole count again with numbers.` });
+      return;
+    }
+    await advance(ctx, { kind: "stock_count", lines: it.items.map((i) => ({ text: i.product, qty: i.qty!, unitPrice: null, product: null })) });
+    return;
+  }
+
   if (it.intent === "record_sale" || it.intent === "stock_in" || it.intent === "create_quote") {
     if (it.items.length === 0) {
       await ctx.reply({ type: "text", text: "Which products? For example: *sold 20 cement and 5 rebar 12mm to Kabelo, cash*" });
@@ -439,6 +461,24 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
     draft.approvalReason = reasons.length ? reasons.join("; ") : undefined;
   }
 
+  if (draft.kind === "stock_count") {
+    const untracked = draft.lines.find((l) => !l.product!.trackStock);
+    if (untracked) {
+      await clear(ctx);
+      await ctx.reply({ type: "text", text: `*${untracked.product!.name}* isn't stock-tracked, so it can't be counted. Send the count again without it.` });
+      return;
+    }
+    const ids = draft.lines.map((l) => l.product!.id);
+    if (new Set(ids).size !== ids.length) {
+      await clear(ctx);
+      await ctx.reply({ type: "text", text: "The same product is in the count twice. Add the numbers together and send the count again." });
+      return;
+    }
+    const role = ctx.party.kind === "staff" ? ctx.party.user.role : "staff";
+    const changes = draft.lines.filter((l) => l.qty !== (l.product!.onHand ?? l.product!.available)).length;
+    draft.approvalReason = role === "staff" && changes > 0 && !draft.approvedBy ? `stock count by staff changes ${changes} product${changes === 1 ? "" : "s"}` : undefined;
+  }
+
   // 4. Summary → Confirm / Cancel (or send for approval)
   const needsApproval = "approvalReason" in draft && !!draft.approvalReason;
   const summary = (await summarise(ctx, draft)) + (needsApproval ? `\n\n🔐 Needs the owner's approval: ${draft.approvalReason}.` : "");
@@ -502,6 +542,23 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
       `Method: ${METHOD_LABEL[draft.method]}`,
       `Balance: ${formatPula(balance)} → *${formatPula(balance - draft.amount)}*`,
       ...(draft.amount > balance ? ["", "⚠️ This is more than they owe; the extra stays as credit on their account."] : []),
+    ].join("\n");
+  }
+
+  if (draft.kind === "stock_count") {
+    const lines = draft.lines.map((l) => {
+      const p = l.product!;
+      const system = p.onHand ?? p.available;
+      const diff = l.qty - system;
+      return `${p.name}: counted ${fmtQty(l.qty)}, system ${fmtQty(system)} ${diff === 0 ? "✅" : `→ *${diff > 0 ? "+" : "−"}${fmtQty(Math.abs(diff))} ${p.unit}*`}`;
+    });
+    const changes = draft.lines.filter((l) => l.qty !== (l.product!.onHand ?? l.product!.available)).length;
+    return [
+      "📋 *Stock count*",
+      "",
+      ...lines,
+      "",
+      changes ? `Confirm to set ${changes === 1 ? "this product" : `these ${changes} products`} to the counted numbers.` : "Everything matches. Confirm to record the count.",
     ].join("\n");
   }
 
@@ -768,6 +825,7 @@ export async function decideApproval(ctx: Context, approvalId: string, approve: 
   }
   const draft = (approval.payload as { draft: Draft }).draft;
   if ("approvalReason" in draft) draft.approvalReason = undefined;
+  if (draft.kind === "stock_count") draft.approvedBy = approver.id;
   const asRequester: Context = {
     ...ctx,
     party: { kind: "staff", user: { id: requester.userId, name: requester.name, role: requester.role } },
@@ -950,6 +1008,29 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
           text: `🧮 Cash-up by ${ctx.party.user.name} for ${draft.date}: ${verdict.replace(/\*/g, "")} Declared ${formatPula(draft.cash + draft.card + draft.mobile)}, expected ${formatPula(r.expectedCash + r.expectedCard + r.expectedMobile)}.`,
         });
       }
+      return;
+    }
+
+    if (draft.kind === "stock_count") {
+      const r = await repo.applyStockCount({
+        businessId: business.id,
+        userId,
+        approvedBy: draft.approvedBy ?? null,
+        items: draft.lines.map((l) => ({ productId: l.product!.id, counted: l.qty })),
+      });
+      const changed = r.lines.filter((l) => l.variance !== 0);
+      await ctx.reply({
+        type: "text",
+        text: [
+          `✅ Stock count *${r.countNo}* saved.`,
+          ...(changed.length
+            ? ["", "Stock adjusted:", ...changed.map((l) => `• ${l.name}: ${l.variance > 0 ? "+" : "−"}${fmtQty(Math.abs(l.variance))} → ${fmtQty(l.counted)}`)]
+            : ["Everything matched the system. 👍"]),
+          ...(ctx.party.user.role !== "staff" && r.varianceValue !== 0
+            ? ["", `Value of the difference at cost: *${r.varianceValue < 0 ? "−" : "+"}${formatPula(Math.abs(r.varianceValue))}*`]
+            : []),
+        ].join("\n"),
+      });
       return;
     }
 

@@ -45,7 +45,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Voice notes** (staff and customers): transcribed (speech-to-text plug-in, OpenAI adapter; product names as hints), echoed as "I heard: …", then handled like typed text; transcript stored for the inbox | `src/lib/stt`, `src/lib/engine/handle.ts` |
 | ✅ **Phase 2 complete.** | |
 | ✅ **Expenses**: typed on WhatsApp ("paid 350 for diesel, cash") or a **receipt photo** read by the AI (Claude/OpenAI; with DeepSeek or no AI, staff type the amount); confirm → saved with the photo; cash expenses come out of the expected cash at cash-up; owners alerted when staff record one; dashboard page by month and category with receipt upload; **net profit** in reports | `src/lib/ai/receipt.ts`, `0015_expenses.sql`, `src/app/app/expenses` |
-| ⏳ Phase 3 next: stock counts on WhatsApp, staff clock-in and commission, branches and transfers, accounting export, loyalty | |
+| ✅ **Stock counts**: "count: cement 48, rebar y12 30" on WhatsApp shows counted vs system, then adjusts stock; staff counts that change stock need an owner/manager's approval; dashboard count sheet; history with the value of differences at cost | `0016_stock_counts.sql`, `src/app/app/products/count` |
+| ⏳ Phase 3 next: staff clock-in and commission, branches and transfers, accounting export, loyalty | |
 
 ## Run it locally with Docker (recommended)
 

@@ -40,6 +40,9 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         actions={
           canEdit && (
             <>
+              <Link href="/app/products/count" className={buttonClass("secondary")}>
+                Stock count
+              </Link>
               <Link href="/app/products/import" className={buttonClass("secondary")}>
                 Import spreadsheet
               </Link>

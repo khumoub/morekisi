@@ -351,6 +351,14 @@ export interface Repo {
   staffById(userId: string): Promise<StaffContact | null>;
   submitCashUp(input: { businessId: string; userId: string; date: string; cash: number; card: number; mobile: number; notes: string | null }): Promise<{ expectedCash: number; expectedCard: number; expectedMobile: number; difference: number }>;
 
+  // Stock counts
+  applyStockCount(input: {
+    businessId: string;
+    userId: string;
+    approvedBy: string | null;
+    items: { productId: string; counted: number }[];
+  }): Promise<{ countNo: string; varianceValue: number; lines: { name: string; system: number; counted: number; variance: number }[] }>;
+
   // Expenses
   /** Stores a receipt photo; returns its id (attached to an expense when confirmed). */
   saveReceipt(businessId: string, userId: string, data: Buffer, mimeType: string): Promise<string>;
