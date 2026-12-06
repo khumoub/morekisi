@@ -17,6 +17,7 @@ Choose exactly one intent:
 - layby_payment: an instalment paid on an existing lay-bye ("LB-3 paid 200 cash"): layby_no, amount, payment_method.
 - layby_collect: a fully paid lay-bye was collected ("LB-3 collected"): layby_no.
 - cash_up: the end-of-day count of takings ("cash up", "till count", "closing: cash 2900 card 450 OM 300").
+- record_expense: the shop spent money on running costs, not stock for resale ("paid 350 for diesel", "spent 120 on airtime", "rent 4500 paid by EFT", "paid casuals 600"). Goods bought for resale are stock_in.
 - check_stock: how much of something is in stock.
 - check_price: the selling price of something.
 - customer_balance: what a customer owes, or who owes the shop.
@@ -34,6 +35,7 @@ Fields:
 - amount: Pula amount for payments, else null.
 - supplier: for stock_in, the supplier's name or null.
 - order_no / order_action / reason: for order_action — the order number as written, the action (accept, reject, ready, out_for_delivery, delivered, cancel), and the reason for a rejection or cancellation if given. For "delivered", put how it was paid in payment_method; a delivery fee for "accept" goes in amount.
+- For record_expense: amount (Pula), payment_method (null if not said; never credit), description (short, e.g. "Diesel for the bakkie"), expense_category (rent, salaries, transport, fuel, utilities = electricity/water, airtime = airtime/data/internet, repairs, supplies = shop consumables, bank_charges, marketing, other), and supplier = who was paid, if said. Otherwise expense_category and description are null.
 - takings: for cash_up, Pula amounts counted: cash (notes and coins), card (card machine and EFT), mobile (Orange Money, MyZaka and Smega added together); null for any not mentioned. Otherwise null.
 - layby_no: for layby_payment / layby_collect, the lay-bye number as written ("LB-00003", "3"), else null.
 - quote_no: for accept_quote, the quotation number as written ("QT-00012", "12"), else null.

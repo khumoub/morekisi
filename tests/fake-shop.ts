@@ -21,6 +21,9 @@ type Product = ProductMatch & { showInShop: boolean };
 /** Scripted AI: maps the exact message text to an interpretation. */
 export class FakeAI implements LlmProvider {
   readonly name = "fake";
+  readsImages = true;
+  /** What reading a receipt photo returns (schemaName "receipt"). */
+  receipt: Record<string, unknown> | Error = { is_receipt: true, merchant: null, date: null, total: null, vat: null, category: null, description: null };
   jsonCalls: JsonRequest[] = [];
   textCalls: TextRequest[] = [];
   constructor(
@@ -29,6 +32,10 @@ export class FakeAI implements LlmProvider {
   ) {}
   async json(req: JsonRequest): Promise<unknown> {
     this.jsonCalls.push(req);
+    if (req.schemaName === "receipt") {
+      if (this.receipt instanceof Error) throw this.receipt;
+      return this.receipt;
+    }
     const message = req.input.split("New message from staff:\n")[1] ?? "";
     const entry = this.script[message];
     if (entry instanceof Error) throw entry;
@@ -52,6 +59,8 @@ const NULLS = {
   layby_no: null,
   order_action: null,
   reason: null,
+  expense_category: null,
+  description: null,
   takings: null,
   question: null,
   reply: null,
@@ -75,6 +84,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const orders: OrderInfo[] = [];
   const approvals: { id: string; businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; reason: string; status: string }[] = [];
   const cashUps: { cash: number; card: number; mobile: number; date: string }[] = [];
+  const receipts: { id: string; userId: string; mimeType: string; size: number }[] = [];
+  const expenses: { expenseNo: string; userId: string; date: string; category: string; description: string; payee: string | null; amount: number; vat: number; method: string; receiptId: string | null }[] = [];
   const lastInbound = new Map<string, string>();
   const optOuts = new Map<string, boolean>();
   const proofs = new Map<string, string>();
@@ -480,6 +491,24 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       const expectedCash = 300000, expectedCard = 0, expectedMobile = 50000;
       return { expectedCash, expectedCard, expectedMobile, difference: input.cash + input.card + input.mobile - (expectedCash + expectedCard + expectedMobile) };
     },
+    async saveReceipt(_b, userId, data, mimeType) {
+      receipts.push({ id: `rc${receipts.length + 1}`, userId, mimeType, size: data.length });
+      return `rc${receipts.length}`;
+    },
+    async recordExpense(input) {
+      const expenseNo = `EXP-${String(expenses.length + 1).padStart(5, "0")}`;
+      const { businessId, ...rest } = input;
+      void businessId;
+      expenses.push({ expenseNo, ...rest });
+      return { expenseNo };
+    },
+    async expensesTotal(_b, fromDate, toDate) {
+      const by = new Map<string, number>();
+      for (const e of expenses.filter((x) => x.date >= fromDate && x.date < toDate)) by.set(e.category, (by.get(e.category) ?? 0) + e.amount);
+      const byCategory = [...by].map(([category, total]) => ({ category, total })).sort((a, b) => b.total - a.total);
+      const vat = expenses.filter((x) => x.date >= fromDate && x.date < toDate).reduce((s, e) => s + e.vat, 0);
+      return { total: byCategory.reduce((s, c) => s + c.total, 0), vat, byCategory };
+    },
     async salesSummary() {
       return { count: 12, revenue: 1840000, vat: 225965, grossProfit: 312000, creditSales: 250000 };
     },
@@ -507,7 +536,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
         now: () => clock,
         messengerFor: () => ({
           send: async (to, out) => (sent.push({ to, msg: out }), { ok: true, messageId: `o${n}` }),
-          downloadMedia: async (mediaId) => ({ data: Buffer.from(`audio:${mediaId}`), mimeType: "audio/ogg" }),
+          downloadMedia: async (mediaId) =>
+            mediaId === "missing" ? null : mediaId.startsWith("img") ? { data: Buffer.from(`image:${mediaId}`), mimeType: "image/jpeg" } : { data: Buffer.from(`audio:${mediaId}`), mimeType: "audio/ogg" },
           sendFile: async (to, file, caption) => (files.push({ to, filename: file.filename, data: file.data, caption }), { ok: true, messageId: `f${n}` }),
         }),
       },
@@ -525,5 +555,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
 }

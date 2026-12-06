@@ -12,6 +12,8 @@ export interface JsonRequest {
   input: string;
   schemaName: string;
   schema: Record<string, unknown>;
+  /** A photo to read along with the input (only for providers with `readsImages`). */
+  image?: { data: Buffer; mimeType: string };
 }
 
 export interface TextRequest {
@@ -21,6 +23,8 @@ export interface TextRequest {
 
 export interface LlmProvider {
   readonly name: string;
+  /** Can read photos (receipts). Providers without it never get `image`. */
+  readonly readsImages: boolean;
   /** Returns JSON that matches `schema` (still validate it — the caller does). */
   json(req: JsonRequest): Promise<unknown>;
   /** Short free-text answer (used for business questions, from data we supply). */

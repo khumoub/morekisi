@@ -9,6 +9,7 @@ import { AiUnavailableError, type JsonRequest, type LlmProvider, type TextReques
  */
 export class DeepSeekProvider implements LlmProvider {
   readonly name = "deepseek";
+  readonly readsImages = false;
   private client: OpenAI;
 
   constructor(

@@ -3,7 +3,9 @@ import type { Interpretation } from "@/lib/ai/intent";
 import { AiUnavailableError } from "@/lib/ai/provider";
 import type { Context } from "@/lib/engine/types";
 import { answerBalance, answerQuestion, answerReport, answerStockOrPrice } from "./answers";
-import { answerPending, continuePending, decideApproval, describePending, startDraft, type PendingPayload } from "./flows";
+import { readReceipt, type ReceiptReading } from "@/lib/ai/receipt";
+import { guessCategory } from "@/lib/expenses";
+import { answerPending, continuePending, decideApproval, describePending, parseExpenseDetails, startDraft, startReceiptExpense, type PendingPayload } from "./flows";
 import { continueOrderPending, handleOrderButton, handleOrderIntent } from "./orders";
 
 /**
@@ -26,6 +28,8 @@ const NULL_FIELDS = {
   layby_no: null,
   order_action: null,
   reason: null,
+  expense_category: null,
+  description: null,
   takings: null,
   question: null,
   reply: null,
@@ -82,6 +86,15 @@ export function parseCommand(text: string): Interpretation {
   if (accepted) {
     return { ...NULL_FIELDS, intent: "accept_quote", quote_no: accepted[1], payment_method: (accepted[2] as Interpretation["payment_method"]) ?? null };
   }
+  const expense = /^(expense|spent|paid)\s+(?=p?\s*\d)(.+)$/.exec(t);
+  if (expense) {
+    const d = parseExpenseDetails(expense[2]);
+    const forWhat = d?.description ?? "";
+    // "paid 500" alone is ambiguous (a customer paying?): expenses need "for/on …"
+    if (d && forWhat && (expense[1] !== "paid" || /^p?\s*[\d,.]+k?\s*(pula\s+)?(for|on)\s/.test(expense[2]))) {
+      return { ...NULL_FIELDS, intent: "record_expense", amount: d.amount / 100, description: forWhat, expense_category: guessCategory(forWhat), payment_method: d.method };
+    }
+  }
   const report = /^(sales|report|takings)(?: (today|yesterday|this week|this month))?$/.exec(t);
   if (report) {
     const period = (report[2] ?? "today").replace(" ", "_") as Interpretation["period"];
@@ -113,6 +126,7 @@ const HELP = (name: string, shop: string) =>
   "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
   "• _cash up: cash 2900, card 450, orange money 300_\n" +
   "• _layby for Kabelo: 2 paint, deposit 500 cash_ / _LB-00001 paid 200 cash_ / _LB-00001 collected_\n" +
+  "• _paid 350 for diesel, cash_ (or send a photo of the receipt)\n" +
   "• _how much rebar do we have?_ / _price of IBR sheets_\n" +
   "• _who owes us?_ / _sales today_ / _what sold best this month?_\n\n" +
   "I always show you a summary to *Confirm* before saving anything. Send */shop* to see your WhatsApp shop as a customer.";
@@ -132,6 +146,10 @@ export async function handleOffice(ctx: Context): Promise<void> {
 
   if (c.kind === "audio") {
     await ctx.reply({ type: "text", text: "🎙️ Sorry, I couldn't listen to that voice note. Please type the message." });
+    return;
+  }
+  if (c.kind === "image") {
+    await handleReceiptPhoto(ctx, c.mediaId, c.caption?.trim() || null);
     return;
   }
   const text = messageText(ctx);
@@ -248,6 +266,10 @@ export async function handleOffice(ctx: Context): Promise<void> {
       return;
 
 
+    case "record_expense":
+      await startDraft(ctx, it);
+      return;
+
     case "check_stock":
       await answerStockOrPrice(ctx, "stock", it.items.map((i) => i.product));
       return;
@@ -279,4 +301,28 @@ export async function handleOffice(ctx: Context): Promise<void> {
         text: it.reply ?? (ctx.ai ? "Sorry, I didn't understand. Could you say it another way?" : "Sorry, I didn't understand. Try *stock cement*, *price rebar*, *sales today* or *help*."),
       });
   }
+}
+
+/** A photo from staff is a receipt for an expense: save it, read it with the AI if possible, confirm. */
+async function handleReceiptPhoto(ctx: Context, mediaId: string, caption: string | null): Promise<void> {
+  if (ctx.party.kind !== "staff") return;
+  const image = ctx.downloadMedia ? await ctx.downloadMedia(mediaId).catch(() => null) : null;
+  if (!image) {
+    await ctx.reply({ type: "text", text: "📸 I couldn't open that photo. To record an expense, type it, e.g. *paid 350 for diesel, cash*." });
+    return;
+  }
+  let reading: ReceiptReading | null = null;
+  if (ctx.ai?.readsImages) {
+    try {
+      reading = await readReceipt(ctx.ai, { shopName: ctx.business.name, image, caption });
+    } catch (err) {
+      console.error("receipt reading failed", err instanceof AiUnavailableError ? err.reason : err);
+    }
+    if (reading && !reading.is_receipt) {
+      await ctx.reply({ type: "text", text: "📸 That doesn't look like a receipt. To record an expense, send a photo of the till slip or invoice, or type it, e.g. *paid 350 for diesel*." });
+      return;
+    }
+  }
+  const receiptId = await ctx.repo.saveReceipt(ctx.business.id, ctx.party.user.id, image.data, image.mimeType);
+  await startReceiptExpense(ctx, receiptId, reading, caption);
 }

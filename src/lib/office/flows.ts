@@ -3,6 +3,8 @@ import type { Context, PaymentMethod, ProductMatch } from "@/lib/engine/types";
 import { alertStaff } from "@/lib/engine/alerts";
 import { clearWinner } from "@/lib/engine/matching";
 import { parsePula } from "@/lib/money";
+import { CATEGORY_LABEL, guessCategory, isCategory, type ExpenseCategory } from "@/lib/expenses";
+import type { ReceiptReading } from "@/lib/ai/receipt";
 import { renderInvoicePdf, type InvoiceData } from "@/lib/pdf/invoice";
 import { fmtQty, formatPula, grandTotal, lineTotal, METHOD_LABEL, vatIncluded } from "./format";
 
@@ -49,12 +51,28 @@ export type Draft =
   | { kind: "layby_pay"; laybyId: string; laybyNo: string; amount: number; method: PaymentMethod }
   | { kind: "layby_collect"; laybyId: string; laybyNo: string }
   /** End-of-day takings declared by staff (thebe), for the shop's local date. */
-  | { kind: "cash_up"; date: string; cash: number; card: number; mobile: number };
+  | { kind: "cash_up"; date: string; cash: number; card: number; mobile: number }
+  /** Running cost paid by the shop (thebe). `amount` 0 = not known yet (photo we couldn't read). */
+  | {
+      kind: "expense";
+      date: string;
+      category: ExpenseCategory;
+      description: string;
+      payee: string | null;
+      amount: number;
+      vat: number;
+      method: ExpenseMethod;
+      methodDefaulted: boolean;
+      receiptId: string | null;
+    };
+
+type ExpenseMethod = Exclude<PaymentMethod, "credit" | "layby">;
 
 type Step =
   | { stage: "choose_product"; index: number; options: ResolvedProduct[] }
   | { stage: "choose_customer"; options: { id: string; name: string }[] }
   | { stage: "need_customer" }
+  | { stage: "need_expense_amount" }
   | { stage: "confirm"; summary: string };
 
 export interface PendingPayload {
@@ -181,6 +199,33 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
     return;
   }
 
+  if (it.intent === "record_expense") {
+    const settings = await ctx.repo.shopSettings(ctx.business.id);
+    const description = it.description?.trim() || it.reason?.trim() || "";
+    const amount = toThebe(it.amount) ?? 0;
+    if (amount <= 0 || !description) {
+      await ctx.reply({
+        type: "text",
+        text: "💸 To record an expense, say how much and what it was for, for example:\n\n*paid 350 for diesel, cash*\n*rent 4500 eft*\n\nOr just send a photo of the receipt.",
+      });
+      return;
+    }
+    const method = it.payment_method && it.payment_method !== "credit" ? it.payment_method : null;
+    await advance(ctx, {
+      kind: "expense",
+      date: localDate(ctx.now, settings.timezone),
+      category: it.expense_category ?? guessCategory(description),
+      description: capitalise(description),
+      payee: it.supplier,
+      amount,
+      vat: 0,
+      method: method ?? "cash",
+      methodDefaulted: method === null,
+      receiptId: null,
+    });
+    return;
+  }
+
   if (it.intent === "accept_quote") {
     const quoteNo = normaliseQuoteNo(it.quote_no);
     if (!quoteNo) {
@@ -204,6 +249,77 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
       methodDefaulted: it.payment_method === null,
     });
   }
+}
+
+/**
+ * A receipt photo was saved. With a reading from the AI we go straight to the summary;
+ * without one (no AI that reads photos, or the total wasn't readable) we ask for the amount.
+ */
+export async function startReceiptExpense(ctx: Context, receiptId: string, reading: ReceiptReading | null, caption: string | null): Promise<void> {
+  const settings = await ctx.repo.shopSettings(ctx.business.id);
+  const today = localDate(ctx.now, settings.timezone);
+  const description = capitalise(caption?.trim() || reading?.description?.trim() || reading?.merchant?.trim() || "Expense");
+  const amount = toThebe(reading?.total ?? null) ?? 0;
+  const draft: Draft = {
+    kind: "expense",
+    date: receiptDate(reading?.date ?? null, today),
+    category: reading?.category && isCategory(reading.category) ? reading.category : guessCategory(`${description} ${reading?.merchant ?? ""}`),
+    description,
+    payee: reading?.merchant?.trim() || null,
+    amount: amount > 0 ? amount : 0,
+    vat: Math.max(0, Math.min(toThebe(reading?.vat ?? null) ?? 0, amount)),
+    method: "cash",
+    methodDefaulted: true,
+    receiptId,
+  };
+  if (draft.amount > 0) {
+    await advance(ctx, draft);
+    return;
+  }
+  await save(ctx, draft, { stage: "need_expense_amount" });
+  await ctx.reply({
+    type: "text",
+    text: `📸 Receipt saved. ${reading ? "I couldn't read the total. " : ""}How much was it, and what for? For example: *350 diesel cash*`,
+  });
+}
+
+/** A date read from a receipt, if it's plausible (not in the future, within a year); otherwise today. */
+export function receiptDate(read: string | null, today: string): string {
+  if (!read || !/^\d{4}-\d{2}-\d{2}$/.test(read) || Number.isNaN(Date.parse(read))) return today;
+  const ageDays = (Date.parse(today) - Date.parse(read)) / 86_400_000;
+  return ageDays >= 0 && ageDays <= 366 ? read : today;
+}
+
+const EXPENSE_METHODS: [RegExp, ExpenseMethod][] = [
+  [/\b(cash)\b/, "cash"],
+  [/\b(card|swipe)\b/, "card"],
+  [/\b(eft|transfer|bank)\b/, "eft"],
+  [/\b(om|orange money)\b/, "orange_money"],
+  [/\b(myzaka|my zaka)\b/, "myzaka"],
+  [/\b(smega)\b/, "smega"],
+];
+
+/** "350 diesel cash" / "P1,200 rent eft" → amount (thebe), description, method. */
+export function parseExpenseDetails(text: string): { amount: number; description: string | null; method: ExpenseMethod | null } | null {
+  const m = /^\s*(?:p|bwp)?\s*([\d,]+(?:\.\d{1,2})?)(k?)\b\s*(?:pula)?[\s,.-]*(.*)$/i.exec(text);
+  if (!m) return null;
+  const amount = Math.round(Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1) * 100);
+  if (!(amount > 0)) return null;
+  let rest = m[3].trim();
+  let method: ExpenseMethod | null = null;
+  for (const [re, value] of EXPENSE_METHODS) {
+    if (re.test(rest.toLowerCase())) {
+      method = value;
+      rest = rest.replace(new RegExp(`[,\\s]*(?:paid\\s+)?(?:by\\s+|with\\s+)?${re.source}`, "i"), "").trim();
+      break;
+    }
+  }
+  rest = rest.replace(/^(for|on)\s+/i, "").replace(/[,.\s]+$/, "");
+  return { amount, description: rest || null, method };
+}
+
+function capitalise(s: string) {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
 /** YYYY-MM-DD in the shop's time zone. */
@@ -438,6 +554,19 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     ].join("\n");
   }
 
+  if (draft.kind === "expense") {
+    return [
+      `💸 *Expense: ${draft.description}*`,
+      "",
+      `Amount: *${formatPula(draft.amount)}*${draft.vat ? ` (VAT ${formatPula(draft.vat)})` : ""}`,
+      `Category: ${CATEGORY_LABEL[draft.category]}`,
+      ...(draft.payee ? [`Paid to: ${draft.payee}`] : []),
+      `Date: ${draft.date}`,
+      `Paid with: ${METHOD_LABEL[draft.method]}${draft.methodDefaulted ? ' _(not cash? send e.g. "paid by card" again with the amount)_' : ""}`,
+      ...(draft.receiptId ? ["📎 Receipt photo attached"] : []),
+    ].join("\n");
+  }
+
   if (draft.kind === "cash_up") {
     return [
       `🧮 *Cash-up for ${draft.date}*`,
@@ -527,6 +656,24 @@ export async function continuePending(ctx: Context, payload: PendingPayload, exp
       const n = pickIndex(buttonId, text, step.options.length);
       if (n === null) return false;
       draft.customer = { ...draft.customer, id: step.options[n].id, name: step.options[n].name };
+      await advance(ctx, draft);
+      return true;
+    }
+
+    case "need_expense_amount": {
+      if (draft.kind !== "expense") return false;
+      const d = parseExpenseDetails(text);
+      if (!d) return false;
+      draft.amount = d.amount;
+      if (draft.vat > d.amount) draft.vat = 0;
+      if (d.description) {
+        draft.description = capitalise(d.description);
+        if (draft.category === "other") draft.category = guessCategory(d.description);
+      }
+      if (d.method) {
+        draft.method = d.method;
+        draft.methodDefaulted = false;
+      }
       await advance(ctx, draft);
       return true;
     }
@@ -638,6 +785,7 @@ export function describePending(payload: PendingPayload): string {
   if (s.stage === "confirm") return s.summary.replace(/\n+/g, " | ");
   if (s.stage === "choose_product") return `asked which product they meant (options: ${s.options.map((o) => o.name).join("; ")})`;
   if (s.stage === "choose_customer") return `asked which customer they meant (options: ${s.options.map((o) => o.name).join("; ")})`;
+  if (s.stage === "need_expense_amount") return "saved a receipt photo and asked how much the expense was and what for";
   return "asked for the customer's name";
 }
 
@@ -750,6 +898,30 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
       const sale = await repo.collectLayby(draft.laybyId, userId);
       const pdfSent = await sendPdf(ctx, () => repo.invoiceData(sale.id), `${sale.invoiceNo}.pdf`, `${sale.invoiceNo} · ${formatPula(sale.total)}`);
       await ctx.reply({ type: "text", text: `✅ ${draft.laybyNo} collected. Invoice *${sale.invoiceNo}* (${formatPula(sale.total)})${pdfSent ? "" : ": the PDF couldn't be created right now"}.` });
+      return;
+    }
+
+    if (draft.kind === "expense") {
+      const e = await repo.recordExpense({
+        businessId: business.id,
+        userId,
+        date: draft.date,
+        category: draft.category,
+        description: draft.description,
+        payee: draft.payee,
+        amount: draft.amount,
+        vat: draft.vat,
+        method: draft.method,
+        receiptId: draft.receiptId,
+      });
+      await ctx.reply({ type: "text", text: `✅ Expense *${e.expenseNo}* saved: ${formatPula(draft.amount)} for ${draft.description.toLowerCase()} (${CATEGORY_LABEL[draft.category]}).` });
+      if (ctx.party.user.role === "staff") {
+        await alertStaff(ctx, {
+          roles: ["owner", "manager"],
+          exceptUserId: userId,
+          text: `💸 ${ctx.party.user.name} recorded expense ${e.expenseNo}: ${formatPula(draft.amount)}, ${draft.description} (${METHOD_LABEL[draft.method]})${draft.receiptId ? ", receipt attached" : ""}.`,
+        });
+      }
       return;
     }
 

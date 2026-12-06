@@ -13,14 +13,17 @@ import { AiUnavailableError, type JsonRequest, type LlmProvider, type TextReques
  */
 export class ClaudeProvider implements LlmProvider {
   readonly name = "claude";
+  readonly readsImages = true;
   private client: Anthropic;
 
   constructor(
     private model = "claude-opus-5-5",
     apiKey?: string,
+    /** For tests. */
+    opts: { baseURL?: string; fetch?: typeof fetch } = {},
   ) {
     // WhatsApp users are waiting: fail fast rather than the SDK's 10-minute default.
-    this.client = new Anthropic({ apiKey, timeout: 30_000, maxRetries: 2 });
+    this.client = new Anthropic({ apiKey, timeout: 30_000, maxRetries: 2, ...opts });
   }
 
   async json(req: JsonRequest): Promise<unknown> {
@@ -34,7 +37,17 @@ export class ClaudeProvider implements LlmProvider {
         { type: "text", text: req.instructions },
         { type: "text", text: req.shopContext, cache_control: { type: "ephemeral" } },
       ],
-      messages: [{ role: "user", content: req.input }],
+      messages: [
+        {
+          role: "user",
+          content: req.image
+            ? [
+                { type: "image", source: { type: "base64", media_type: imageType(req.image.mimeType), data: req.image.data.toString("base64") } },
+                { type: "text", text: req.input },
+              ]
+            : req.input,
+        },
+      ],
     });
     const text = this.finalText(res);
     try {
@@ -67,4 +80,10 @@ export class ClaudeProvider implements LlmProvider {
     if (!text) throw new AiUnavailableError("Model returned no text", "invalid");
     return text;
   }
+}
+
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
+function imageType(mime: string): (typeof IMAGE_TYPES)[number] {
+  const m = mime.split(";")[0].trim().toLowerCase();
+  return (IMAGE_TYPES as readonly string[]).includes(m) ? (m as (typeof IMAGE_TYPES)[number]) : "image/jpeg";
 }

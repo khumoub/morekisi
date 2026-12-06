@@ -2,6 +2,8 @@ import type { Interpretation } from "@/lib/ai/intent";
 import { hasRole } from "@/lib/auth/roles";
 import type { Context, ProductMatch } from "@/lib/engine/types";
 import { PERIOD_LABEL, periodRange, type Period } from "@/lib/periods";
+import { CATEGORY_LABEL, isCategory, netProfit } from "@/lib/expenses";
+import { localDate } from "./flows";
 import { fmtQty, formatPula } from "./format";
 
 /** Read-only intents: answered straight from the database, no confirmation needed. */
@@ -72,7 +74,14 @@ export async function answerReport(ctx: Context, period: Period | null): Promise
     `Sales: *${formatPula(summary.revenue)}* from ${summary.count} invoice${summary.count === 1 ? "" : "s"}`,
   ];
   if (summary.creditSales > 0) lines.push(`On credit: ${formatPula(summary.creditSales)}`);
-  if (canSeeProfit) lines.push(`Gross profit: *${formatPula(summary.grossProfit)}*`);
+  if (canSeeProfit) {
+    lines.push(`Gross profit: *${formatPula(summary.grossProfit)}*`);
+    const ex = await ctx.repo.expensesTotal(ctx.business.id, localDate(from, settings.timezone), localDate(to, settings.timezone));
+    if (ex.total > 0) {
+      const top = ex.byCategory.slice(0, 3).map((c) => `${isCategory(c.category) ? CATEGORY_LABEL[c.category] : c.category} ${formatPula(c.total)}`).join(", ");
+      lines.push(`Expenses: ${formatPula(ex.total)} (${top})`, `Net profit: *${formatPula(netProfit(summary.grossProfit, ex, settings.vatRegistered))}*`);
+    }
+  }
   if (settings.vatRegistered) lines.push(`VAT collected: ${formatPula(summary.vat)}`);
   if (top.length) lines.push("", "Top sellers:", ...top.map((t) => `• ${t.name}: ${fmtQty(t.qty)} (${formatPula(t.revenue)})`));
   await ctx.reply({ type: "text", text: lines.join("\n") });
@@ -97,8 +106,12 @@ export async function answerQuestion(ctx: Context, it: Interpretation, originalT
   const summaries = await Promise.all(
     periods.map(async (p) => {
       const { from, to } = periodRange(p, ctx.now, settings.timezone);
-      const s = await repo.salesSummary(business.id, from, to);
-      return `${PERIOD_LABEL[p]}: sales ${formatPula(s.revenue)} (${s.count} invoices)${canSeeProfit ? `, gross profit ${formatPula(s.grossProfit)}` : ""}, on credit ${formatPula(s.creditSales)}`;
+      const [s, ex] = await Promise.all([
+        repo.salesSummary(business.id, from, to),
+        canSeeProfit ? repo.expensesTotal(business.id, localDate(from, settings.timezone), localDate(to, settings.timezone)) : null,
+      ]);
+      const money = ex ? `, gross profit ${formatPula(s.grossProfit)}, expenses ${formatPula(ex.total)}, net profit ${formatPula(netProfit(s.grossProfit, ex, settings.vatRegistered))}` : "";
+      return `${PERIOD_LABEL[p]}: sales ${formatPula(s.revenue)} (${s.count} invoices)${money}, on credit ${formatPula(s.creditSales)}`;
     }),
   );
   const month = periodRange("this_month", ctx.now, settings.timezone);

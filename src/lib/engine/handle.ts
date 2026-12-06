@@ -96,6 +96,7 @@ export async function handleInbound(deps: EngineDeps, incoming: InboundMessage):
     },
     sendTo: (waId, msg) => contacts.sendTo(waId, msg),
     sendFileTo: (waId, file, caption) => contacts.sendFileTo(waId, file, caption),
+    downloadMedia: messenger.downloadMedia ? (mediaId) => messenger.downloadMedia!(mediaId) : undefined,
   };
 
   if (heard) await ctx.reply({ type: "text", text: `🎙️ _I heard: “${heard}”_` });

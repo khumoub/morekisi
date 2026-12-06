@@ -351,6 +351,24 @@ export interface Repo {
   staffById(userId: string): Promise<StaffContact | null>;
   submitCashUp(input: { businessId: string; userId: string; date: string; cash: number; card: number; mobile: number; notes: string | null }): Promise<{ expectedCash: number; expectedCard: number; expectedMobile: number; difference: number }>;
 
+  // Expenses
+  /** Stores a receipt photo; returns its id (attached to an expense when confirmed). */
+  saveReceipt(businessId: string, userId: string, data: Buffer, mimeType: string): Promise<string>;
+  recordExpense(input: {
+    businessId: string;
+    userId: string;
+    date: string;
+    category: string;
+    description: string;
+    payee: string | null;
+    amount: number;
+    vat: number;
+    method: Exclude<PaymentMethod, "credit" | "layby">;
+    receiptId: string | null;
+  }): Promise<{ expenseNo: string }>;
+  /** Expenses (not voided, VAT-inclusive totals) with spent_on in [from, to) as local dates YYYY-MM-DD. */
+  expensesTotal(businessId: string, fromDate: string, toDate: string): Promise<{ total: number; vat: number; byCategory: { category: string; total: number }[] }>;
+
   // Reports (read-only)
   salesSummary(businessId: string, from: Date, to: Date): Promise<SalesSummary>;
   topProducts(businessId: string, from: Date, to: Date, limit: number): Promise<{ name: string; qty: number; revenue: number }[]>;
@@ -389,4 +407,6 @@ export interface Context {
   sendTo: (waId: string, msg: OutboundMessage) => Promise<boolean>;
   /** Sends a file to someone else, and logs it. */
   sendFileTo: (waId: string, file: OutboundFile, caption?: string) => Promise<boolean>;
+  /** Downloads a photo/voice note the person sent (absent in the simulator). */
+  downloadMedia?: (mediaId: string) => Promise<{ data: Buffer; mimeType: string } | null>;
 }

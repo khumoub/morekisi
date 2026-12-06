@@ -17,11 +17,13 @@ export interface PeriodReport {
   byStaff: { name: string; revenue: number; count: number }[];
   topProducts: { name: string; qty: number; revenue: number }[];
   cashUps: { date: string; declared: number; expected: number; difference: number; by: string | null }[];
+  /** VAT-inclusive; vat = VAT shown on the slips. */
+  expenses: { total: number; vat: number };
 }
 
 export async function periodReport(businessId: string, from: Date, to: Date, timeZone: string): Promise<PeriodReport> {
   const db = adminClient();
-  const [sales, payments, top, cashUps] = await Promise.all([
+  const [sales, payments, top, cashUps, expenses] = await Promise.all([
     db
       .from("sales")
       .select("created_at, total, vat_amount, subtotal_excl, cost_total, payment_method, business_users(name)")
@@ -39,6 +41,13 @@ export async function periodReport(businessId: string, from: Date, to: Date, tim
       .gte("trading_date", localDate(from, timeZone))
       .lt("trading_date", localDate(to, timeZone))
       .order("trading_date", { ascending: false }),
+    db
+      .from("expenses")
+      .select("amount, vat")
+      .eq("business_id", businessId)
+      .is("voided_at", null)
+      .gte("spent_on", localDate(from, timeZone))
+      .lt("spent_on", localDate(to, timeZone)),
   ]);
   if (sales.error) throw new Error(sales.error.message);
 
@@ -87,6 +96,10 @@ export async function periodReport(businessId: string, from: Date, to: Date, tim
       difference: Number(c.difference),
       by: (c.business_users as unknown as { name: string } | null)?.name ?? null,
     })),
+    expenses: {
+      total: (expenses.data ?? []).reduce((t, e) => t + Number(e.amount), 0),
+      vat: (expenses.data ?? []).reduce((t, e) => t + Number(e.vat), 0),
+    },
   };
 }
 
@@ -160,6 +173,7 @@ export async function dailySummaryText(businessId: string, shopName: string, now
     "",
     `Sales: *${formatPula(r.sales.revenue)}* from ${r.sales.count} invoice${r.sales.count === 1 ? "" : "s"}`,
     `Gross profit: *${formatPula(r.sales.grossProfit)}*`,
+    ...(r.expenses.total ? [`Expenses: ${formatPula(r.expenses.total)}`] : []),
     ...(r.sales.credit ? [`On credit: ${formatPula(r.sales.credit)}`] : []),
     ...(r.paymentsReceived ? [`Payments received: ${formatPula(r.paymentsReceived)}`] : []),
     `Cash-up: ${!cash ? "not done yet" : cash.difference === 0 ? "✅ balanced" : cash.difference < 0 ? `⚠️ ${formatPula(-cash.difference)} short` : `⬆️ ${formatPula(cash.difference)} over`}`,

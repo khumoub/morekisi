@@ -6,7 +6,7 @@ Morekisi turns a shop's WhatsApp number into its **online shop**, its **customer
 
 The first market is hardware shops and small wholesalers in Botswana. See [`SPEC.md`](SPEC.md) for the full product specification and build plan.
 
-## Status: Phase 1 and Phase 2 complete
+## Status: Phase 1 and Phase 2 complete, Phase 3 in progress
 
 | Done | |
 |---|---|
@@ -43,7 +43,9 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Lay-bye**: goods set aside, deposit and instalments (WhatsApp or dashboard, counted in cash-up when paid), collected → invoice; customers see progress under "my account" | `0013_layby.sql`, `src/app/app/laybys` |
 | ✅ **Online payment links** (gateway plug-in; built-in *test* gateway locally): "Pay now" in order confirmations, "my balance", reminders and lay-byes; paid orders complete automatically; webhook retries are safe; lay-bye overpayments become account credit | `src/lib/payments`, `0014_payment_links.sql` |
 | ✅ **Voice notes** (staff and customers): transcribed (speech-to-text plug-in, OpenAI adapter; product names as hints), echoed as "I heard: …", then handled like typed text; transcript stored for the inbox | `src/lib/stt`, `src/lib/engine/handle.ts` |
-| ✅ **Phase 2 complete.** Next: Phase 3 (expenses, stock counts, staff clock-in, branches, accounting export, loyalty) | |
+| ✅ **Phase 2 complete.** | |
+| ✅ **Expenses**: typed on WhatsApp ("paid 350 for diesel, cash") or a **receipt photo** read by the AI (Claude/OpenAI; with DeepSeek or no AI, staff type the amount); confirm → saved with the photo; cash expenses come out of the expected cash at cash-up; owners alerted when staff record one; dashboard page by month and category with receipt upload; **net profit** in reports | `src/lib/ai/receipt.ts`, `0015_expenses.sql`, `src/app/app/expenses` |
+| ⏳ Phase 3 next: stock counts on WhatsApp, staff clock-in and commission, branches and transfers, accounting export, loyalty | |
 
 ## Run it locally with Docker (recommended)
 

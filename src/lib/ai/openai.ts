@@ -7,6 +7,7 @@ import { AiUnavailableError, type JsonRequest, type LlmProvider, type TextReques
  */
 export class OpenAIProvider implements LlmProvider {
   readonly name = "openai";
+  readonly readsImages = true;
   private client: OpenAI;
 
   constructor(
@@ -20,7 +21,17 @@ export class OpenAIProvider implements LlmProvider {
     const res = await this.client.responses.create({
       model: this.model,
       instructions: `${req.instructions}\n\n${req.shopContext}`,
-      input: req.input,
+      input: req.image
+        ? [
+            {
+              role: "user",
+              content: [
+                { type: "input_image", image_url: `data:${req.image.mimeType.split(";")[0]};base64,${req.image.data.toString("base64")}`, detail: "high" },
+                { type: "input_text", text: req.input },
+              ],
+            },
+          ]
+        : req.input,
       text: { format: { type: "json_schema", name: req.schemaName, schema: req.schema, strict: true } },
     });
     if (res.status === "incomplete") throw new AiUnavailableError("Model output was cut off", "truncated");

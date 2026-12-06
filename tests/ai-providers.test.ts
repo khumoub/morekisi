@@ -54,3 +54,29 @@ describe("DeepSeek adapter", () => {
     await expect(p.json({ instructions: "", shopContext: "", input: "", schemaName: "x", schema: {} })).rejects.toThrow(/cut off/);
   });
 });
+
+describe("Claude adapter with a photo", () => {
+  it("sends the receipt image before the text", async () => {
+    const { ClaudeProvider } = await import("@/lib/ai/claude");
+    const seen: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      seen.push(JSON.parse(String((init as RequestInit).body)));
+      return new Response(
+        JSON.stringify({ id: "m", type: "message", role: "assistant", model: "x", stop_reason: "end_turn", content: [{ type: "text", text: '{"is_receipt":true}' }], usage: { input_tokens: 1, output_tokens: 1 } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    const p = new ClaudeProvider("test-model", "test-key", { baseURL: "http://claude.test", fetch: fetchMock as typeof fetch });
+    expect(p.readsImages).toBe(true);
+    const out = await p.json({ instructions: "I", shopContext: "S", input: "No caption.", schemaName: "receipt", schema: { type: "object" }, image: { data: Buffer.from("jpg"), mimeType: "image/jpeg; charset=binary" } });
+    expect(out).toEqual({ is_receipt: true });
+    const content = (seen[0].messages as { content: { type: string; source?: { media_type: string; data: string } }[] }[])[0].content;
+    expect(content[0]).toMatchObject({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: Buffer.from("jpg").toString("base64") } });
+    expect(content[1]).toMatchObject({ type: "text", text: "No caption." });
+  });
+
+  it("DeepSeek says it can't read photos", async () => {
+    const { DeepSeekProvider } = await import("@/lib/ai/deepseek");
+    expect(new DeepSeekProvider("deepseek-chat", "k").readsImages).toBe(false);
+  });
+});

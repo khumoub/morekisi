@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { METHOD_LABEL } from "@/lib/format-date";
+import { netProfit } from "@/lib/expenses";
 import { formatPula } from "@/lib/money";
 import { PERIOD_LABEL, periodRange, type Period } from "@/lib/periods";
 import { debtorAgeing, periodReport } from "@/lib/reports/data";
@@ -121,10 +122,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         ))}
       </div>
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Stat label="Sales" value={formatPula(r.sales.revenue)} note={`${r.sales.count} invoice${r.sales.count === 1 ? "" : "s"} · average ${formatPula(r.sales.count ? Math.round(r.sales.revenue / r.sales.count) : 0)}`} />
         <Stat label="Gross profit" value={formatPula(r.sales.grossProfit)} note={`${margin}% margin on sales excl. VAT`} />
         <Stat label="Sold on credit" value={formatPula(r.sales.credit)} note={`Payments received: ${formatPula(r.paymentsReceived)}`} />
+        <Stat label="Expenses" value={formatPula(r.expenses.total)} note={r.expenses.vat ? `incl. VAT ${formatPula(r.expenses.vat)}` : "Fuel, rent, wages…"} />
+        <Stat label="Net profit" value={formatPula(netProfit(r.sales.grossProfit, r.expenses, !!b?.vat_registered))} note="Gross profit minus expenses" />
         <Stat label={b?.vat_registered ? "VAT collected" : "VAT"} value={formatPula(r.sales.vat)} note={b?.vat_registered ? "Included in sales" : "Not VAT registered"} />
       </div>
 

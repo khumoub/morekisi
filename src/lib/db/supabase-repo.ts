@@ -890,5 +890,48 @@ export function supabaseRepo(db: SupabaseClient): Repo {
         difference: Number(c.difference),
       };
     },
+
+    async saveReceipt(businessId, userId, data, mimeType) {
+      const { data: row, error } = await db
+        .from("receipts")
+        .insert({ business_id: businessId, uploaded_by: userId, mime_type: mimeType, data: `\\x${data.toString("hex")}` })
+        .select("id")
+        .single();
+      if (error) fail("saveReceipt", error);
+      return row!.id as string;
+    },
+
+    async recordExpense(e) {
+      const { data, error } = await db.rpc("record_expense", {
+        p_business: e.businessId,
+        p_user: e.userId,
+        p_date: e.date,
+        p_category: e.category,
+        p_description: e.description,
+        p_payee: e.payee,
+        p_amount: e.amount,
+        p_vat: e.vat,
+        p_method: e.method,
+        p_receipt: e.receiptId,
+      });
+      if (error) fail("recordExpense", error);
+      return { expenseNo: (data as { expense_no: string }).expense_no };
+    },
+
+    async expensesTotal(businessId, fromDate, toDate) {
+      const { data, error } = await db
+        .from("expenses")
+        .select("category, amount, vat")
+        .eq("business_id", businessId)
+        .is("voided_at", null)
+        .gte("spent_on", fromDate)
+        .lt("spent_on", toDate);
+      if (error) fail("expensesTotal", error);
+      const by = new Map<string, number>();
+      for (const r of data ?? []) by.set(r.category, (by.get(r.category) ?? 0) + Number(r.amount));
+      const byCategory = [...by].map(([category, total]) => ({ category, total })).sort((a, b) => b.total - a.total);
+      const vat = (data ?? []).reduce((s, r) => s + Number(r.vat), 0);
+      return { total: byCategory.reduce((s, c) => s + c.total, 0), vat, byCategory };
+    },
   };
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EXPENSE_CATEGORIES } from "@/lib/expenses";
 
 /**
  * What the AI returns for a back-office message. It only *extracts* — product and customer
@@ -21,6 +22,7 @@ export const INTENTS = [
   "create_layby", // "layby for Kabelo: 2 paint, deposit 500 cash"
   "layby_payment", // "LB-00003 paid 200 orange money"
   "layby_collect", // "LB-00003 collected"
+  "record_expense", // "paid 350 for diesel", "rent 4500 eft to Mr Dintwe"
   "check_stock", // "how much rebar do we have"
   "check_price", // "price of 6m IBR sheet"
   "customer_balance", // "who owes us", "Kabelo balance"
@@ -55,6 +57,8 @@ export const interpretationSchema = z.object({
   layby_no: z.string().nullable(), // for layby_payment / layby_collect: "LB-00003"
   order_action: z.enum(ORDER_ACTIONS).nullable(),
   reason: z.string().nullable(), // for order_action reject/cancel
+  expense_category: z.enum(EXPENSE_CATEGORIES).nullable(), // for record_expense
+  description: z.string().nullable(), // for record_expense: what the money was for
   takings: z.object({ cash: z.number().nullable(), card: z.number().nullable(), mobile: z.number().nullable() }).nullable(), // cash_up, Pula
   question: z.string().nullable(), // for "ask": the question restated clearly
   reply: z.string().nullable(), // for "unclear"/"help": what to say back
@@ -69,7 +73,7 @@ const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type:
 export const interpretationJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "layby_no", "order_action", "reason", "takings", "question", "reply", "language"],
+  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "layby_no", "order_action", "reason", "expense_category", "description", "takings", "question", "reply", "language"],
   properties: {
     intent: { type: "string", enum: [...INTENTS] },
     items: {
@@ -95,6 +99,8 @@ export const interpretationJsonSchema = {
     layby_no: nullable({ type: "string" }),
     order_action: nullable({ type: "string", enum: [...ORDER_ACTIONS] }),
     reason: nullable({ type: "string" }),
+    expense_category: nullable({ type: "string", enum: [...EXPENSE_CATEGORIES] }),
+    description: nullable({ type: "string" }),
     takings: nullable({
       type: "object",
       additionalProperties: false,
