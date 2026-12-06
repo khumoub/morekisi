@@ -216,6 +216,8 @@ export interface Repo {
     /** Staff member who sent it from the dashboard inbox (null = the bot). */
     sentBy?: string,
   ): Promise<void>;
+  /** Replaces the stored text of an inbound message (e.g. with a voice note's transcript). */
+  setInboundText(waMessageId: string, text: string): Promise<void>;
   /** Last messages of a conversation, oldest first. */
   recentMessages(conversationId: string, limit: number): Promise<{ direction: "in" | "out"; text: string }[]>;
 
@@ -366,6 +368,8 @@ export interface Messenger {
   send(to: string, msg: OutboundMessage): Promise<{ ok: boolean; messageId?: string }>;
   /** `url`, when returned, is stored with the logged message (the chat simulator returns a data: URL). */
   sendFile(to: string, file: OutboundFile, caption?: string): Promise<{ ok: boolean; messageId?: string; url?: string }>;
+  /** Downloads media a user sent (voice notes, photos). Optional: not available in the simulator. */
+  downloadMedia?(mediaId: string): Promise<{ data: Buffer; mimeType: string } | null>;
 }
 
 export interface Context {

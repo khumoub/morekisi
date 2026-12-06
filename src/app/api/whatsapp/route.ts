@@ -4,7 +4,8 @@ import { adminClient } from "@/lib/db/server";
 import { supabaseRepo } from "@/lib/db/supabase-repo";
 import { handleInbound } from "@/lib/engine/handle";
 import { parseWebhook } from "@/lib/whatsapp/inbound";
-import { markRead, sendMessage, uploadMedia, type SendConfig } from "@/lib/whatsapp/outbound";
+import { downloadMedia, markRead, sendMessage, uploadMedia, type SendConfig } from "@/lib/whatsapp/outbound";
+import { getSpeechToText } from "@/lib/stt";
 import { getProvider } from "@/lib/ai";
 import type { Messenger } from "@/lib/engine/types";
 import { verifySignature } from "@/lib/whatsapp/signature";
@@ -64,11 +65,12 @@ export async function POST(req: NextRequest) {
         }
         return sendMessage(cfg, to, { type: "document", id: uploaded.id, filename: file.filename, caption });
       },
+      downloadMedia: async (mediaId) => downloadMedia(await configFor(account.phoneNumberId), mediaId),
     });
 
     for (const message of messages) {
       try {
-        const outcome = await handleInbound({ repo, messengerFor, ai: getProvider() }, message);
+        const outcome = await handleInbound({ repo, messengerFor, ai: getProvider(), stt: getSpeechToText() }, message);
         if (outcome !== "unknown_number" && outcome !== "duplicate") {
           await markRead(await configFor(message.phoneNumberId), message.messageId);
         }

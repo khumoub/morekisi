@@ -131,7 +131,7 @@ export async function handleOffice(ctx: Context): Promise<void> {
   const c = message.content;
 
   if (c.kind === "audio") {
-    await ctx.reply({ type: "text", text: "🎙️ Voice notes are coming soon. For now, please type the message." });
+    await ctx.reply({ type: "text", text: "🎙️ Sorry, I couldn't listen to that voice note. Please type the message." });
     return;
   }
   const text = messageText(ctx);

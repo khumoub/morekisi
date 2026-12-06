@@ -449,6 +449,7 @@ export async function handleStore(ctx: Context): Promise<void> {
     return sendMenu(ctx);
   }
 
+  if (c.kind === "audio") return ctx.reply({ type: "text", text: "🎙️ Sorry, I couldn't listen to that voice note. Please type your message 🙏" });
   if (c.kind !== "text") return sendMenu(ctx);
   const text = c.text.trim();
 

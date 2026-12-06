@@ -213,3 +213,13 @@ export async function uploadMedia(
   if (!res.ok || !json.id) return { ok: false, error: json.error?.message ?? `HTTP ${res.status}` };
   return { ok: true, id: json.id };
 }
+
+/** Downloads a media file a user sent (e.g. a voice note): look up its URL, then fetch it with the token. */
+export async function downloadMedia(cfg: SendConfig, mediaId: string): Promise<{ data: Buffer; mimeType: string } | null> {
+  const meta = await fetch(`https://graph.facebook.com/${cfg.apiVersion}/${mediaId}`, { headers: { Authorization: `Bearer ${cfg.accessToken}` } });
+  const info = (await meta.json().catch(() => ({}))) as { url?: string; mime_type?: string };
+  if (!meta.ok || !info.url) return null;
+  const file = await fetch(info.url, { headers: { Authorization: `Bearer ${cfg.accessToken}` } });
+  if (!file.ok) return null;
+  return { data: Buffer.from(await file.arrayBuffer()), mimeType: info.mime_type ?? "audio/ogg" };
+}

@@ -6,7 +6,7 @@ Morekisi turns a shop's WhatsApp number into its **online shop**, its **customer
 
 The first market is hardware shops and small wholesalers in Botswana. See [`SPEC.md`](SPEC.md) for the full product specification and build plan.
 
-## Status: Phase 1 complete (weeks 1–8)
+## Status: Phase 1 and Phase 2 complete
 
 | Done | |
 |---|---|
@@ -42,7 +42,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Driver deliveries**: drivers (WhatsApp only) get assigned deliveries with address, map link and amount to collect; Picked up → Delivered + payment → invoice to the customer; photo proof | `src/lib/driver`, `0012_drivers.sql` |
 | ✅ **Lay-bye**: goods set aside, deposit and instalments (WhatsApp or dashboard, counted in cash-up when paid), collected → invoice; customers see progress under "my account" | `0013_layby.sql`, `src/app/app/laybys` |
 | ✅ **Online payment links** (gateway plug-in; built-in *test* gateway locally): "Pay now" in order confirmations, "my balance", reminders and lay-byes; paid orders complete automatically; webhook retries are safe; lay-bye overpayments become account credit | `src/lib/payments`, `0014_payment_links.sql` |
-| ⏭️ Next in Phase 2: voice notes | |
+| ✅ **Voice notes** (staff and customers): transcribed (speech-to-text plug-in, OpenAI adapter; product names as hints), echoed as "I heard: …", then handled like typed text; transcript stored for the inbox | `src/lib/stt`, `src/lib/engine/handle.ts` |
+| ✅ **Phase 2 complete.** Next: Phase 3 (expenses, stock counts, staff clock-in, branches, accounting export, loyalty) | |
 
 ## Run it locally with Docker (recommended)
 

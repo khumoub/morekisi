@@ -1,5 +1,6 @@
 import type { InboundMessage } from "@/lib/whatsapp/inbound";
 import type { LlmProvider } from "@/lib/ai/provider";
+import type { SpeechToText } from "@/lib/stt";
 import { toE164 } from "@/lib/phone";
 import { handleOffice } from "@/lib/office";
 import { handleStore } from "@/lib/store";
@@ -18,6 +19,8 @@ export interface EngineDeps {
   repo: Repo;
   messengerFor: (account: WaAccount) => Messenger;
   ai: LlmProvider | null;
+  /** Speech-to-text for voice notes (null: ask people to type). */
+  stt?: SpeechToText | null;
   now?: () => Date;
 }
 
@@ -25,7 +28,8 @@ export interface EngineDeps {
  * Entry point for every inbound WhatsApp message:
  * find the shop → who is writing (staff or customer) → log → route to back office or storefront.
  */
-export async function handleInbound(deps: EngineDeps, message: InboundMessage): Promise<HandleOutcome> {
+export async function handleInbound(deps: EngineDeps, incoming: InboundMessage): Promise<HandleOutcome> {
+  let message = incoming;
   const { repo } = deps;
   const found = await repo.findAccount(message.phoneNumberId);
   if (!found) return "unknown_number";
@@ -46,9 +50,27 @@ export async function handleInbound(deps: EngineDeps, message: InboundMessage): 
   if (!isNew) return "duplicate";
   await repo.updateConversation(conversation.id, { inbound: true });
 
+  // Voice notes become text first, so everything after works exactly as for a typed message
+  const messenger = deps.messengerFor(account);
+  let heard: string | null = null;
+  if (message.content.kind === "audio" && deps.stt && messenger.downloadMedia) {
+    try {
+      const audio = await messenger.downloadMedia(message.content.mediaId);
+      if (audio) {
+        const hint = (await repo.catalogue(business.id)).map((p) => p.name).join(", ");
+        heard = (await deps.stt.transcribe(audio.data, audio.mimeType, `${business.name}. Products: ${hint}`)) || null;
+      }
+    } catch (err) {
+      console.error("voice note transcription failed", err);
+    }
+    if (heard) {
+      await repo.setInboundText(message.messageId, `🎙️ ${heard}`);
+      message = { ...message, content: { kind: "text", text: heard } };
+    }
+  }
+
   if (conversation.mode === "human" && party.kind === "customer") return "human_mode";
 
-  const messenger = deps.messengerFor(account);
   const contacts = contactSender(repo, messenger, business.id);
   const ctx: Context = {
     repo,
@@ -75,6 +97,8 @@ export async function handleInbound(deps: EngineDeps, message: InboundMessage): 
     sendTo: (waId, msg) => contacts.sendTo(waId, msg),
     sendFileTo: (waId, file, caption) => contacts.sendFileTo(waId, file, caption),
   };
+
+  if (heard) await ctx.reply({ type: "text", text: `🎙️ _I heard: “${heard}”_` });
 
   if (party.kind === "staff" && party.user.role === "driver") {
     await handleDriver(ctx);

@@ -1,6 +1,7 @@
 import { handleInbound } from "@/lib/engine/handle";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { JsonRequest, LlmProvider, TextRequest } from "@/lib/ai/provider";
+import type { SpeechToText } from "@/lib/stt";
 import type { Conversation, CustomerMatch, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InboundContent, InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
@@ -57,7 +58,7 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -77,6 +78,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const lastInbound = new Map<string, string>();
   const optOuts = new Map<string, boolean>();
   const proofs = new Map<string, string>();
+  const inboundTexts = new Map<string, string>();
   const paymentLinks: { kind: string; amount: number; targetId: string | null }[] = [];
   const laybys: (LaybyInfo & { lines: { productId: string; qty: number; unitPrice: number }[] })[] = [];
 
@@ -107,6 +109,9 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       if (seen.has(msg.messageId)) return false;
       seen.add(msg.messageId);
       return true;
+    },
+    async setInboundText(id, text) {
+      inboundTexts.set(id, text);
     },
     async findStaff(_b, phone) {
       return staff[phone] ?? null;
@@ -498,9 +503,11 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       {
         repo,
         ai: opts.ai ?? null,
+        stt: opts.stt ?? null,
         now: () => clock,
         messengerFor: () => ({
           send: async (to, out) => (sent.push({ to, msg: out }), { ok: true, messageId: `o${n}` }),
+          downloadMedia: async (mediaId) => ({ data: Buffer.from(`audio:${mediaId}`), mimeType: "audio/ogg" }),
           sendFile: async (to, file, caption) => (files.push({ to, filename: file.filename, data: file.data, caption }), { ok: true, messageId: `f${n}` }),
         }),
       },
@@ -518,5 +525,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, proofs, laybys, paymentLinks, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
 }

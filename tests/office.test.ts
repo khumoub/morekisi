@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiUnavailableError } from "@/lib/ai/provider";
-import { FakeAI, fakeShop, OWNER, STAFF } from "./fake-shop";
+import { CUSTOMER, FakeAI, fakeShop, OWNER, STAFF } from "./fake-shop";
 
 const SALE = "sold 20 cement 42.5 and 5 rebar 12 to kabelo on credit";
 
@@ -451,5 +451,46 @@ describe("lay-bye", () => {
     const shop = fakeShop({ ai: new FakeAI({ [msg]: { intent: "create_layby", items: [{ product: "Rebar Y12 6m", qty: 1, unit_price: null }], amount: 20 } }) });
     await shop.say(STAFF, msg);
     expect(shop.lastText()).toContain("Who is this lay-bye for?");
+  });
+});
+
+describe("voice notes", () => {
+  const stt = (text: string | Error) => ({
+    name: "fake",
+    hints: [] as string[],
+    async transcribe(_a: Buffer, _m: string, hint?: string) {
+      this.hints.push(hint ?? "");
+      if (text instanceof Error) throw text;
+      return text;
+    },
+  });
+
+  it("a staff voice note is transcribed, echoed, and handled like typed text", async () => {
+    const said = "sold 2 cement 42.5 cash";
+    const voice = stt(said);
+    const ai = new FakeAI({ [said]: { intent: "record_sale", items: [{ product: "Cement 42.5N 50kg", qty: 2, unit_price: null }], payment_method: "cash" } });
+    const shop = fakeShop({ ai, stt: voice });
+    const { msg } = await shop.say(STAFF, { kind: "audio", mediaId: "VN1" });
+    expect(shop.sentTo(STAFF)[0]).toBe(`🎙️ _I heard: “${said}”_`);
+    expect(shop.lastText()).toContain("2 × Cement 42.5N 50kg @ P95.00");
+    expect(shop.inboundTexts.get(msg.messageId)).toBe(`🎙️ ${said}`);
+    expect(voice.hints[0]).toContain("Cement 42.5N 50kg"); // product names help recognition
+    await shop.say(STAFF, "yes");
+    expect(shop.sales).toHaveLength(1);
+  });
+
+  it("customers' voice notes work too", async () => {
+    const shop = fakeShop({ stt: stt("add 2 rebar") });
+    await shop.say(CUSTOMER, { kind: "audio", mediaId: "VN2" });
+    expect(shop.lastText()).toContain("Added 2 × Rebar Y12 6m.");
+  });
+
+  it("asks people to type when voice notes can't be understood", async () => {
+    const off = fakeShop();
+    await off.say(STAFF, { kind: "audio", mediaId: "VN3" });
+    expect(off.lastText()).toContain("couldn't listen to that voice note");
+    const broken = fakeShop({ stt: stt(new Error("timeout")) });
+    await broken.say(CUSTOMER, { kind: "audio", mediaId: "VN4" });
+    expect(broken.lastText()).toContain("couldn't listen to that voice note");
   });
 });

@@ -138,6 +138,10 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       return true;
     },
 
+    async setInboundText(waMessageId, text) {
+      await db.from("wa_messages").update({ body: text }).eq("wa_message_id", waMessageId);
+    },
+
     async findStaff(businessId, phoneE164) {
       const { data, error } = await db
         .from("business_users")
