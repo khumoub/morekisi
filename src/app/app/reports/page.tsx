@@ -97,9 +97,14 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         title="Reports"
         description={`${PERIOD_LABEL[period]} at ${current.businessName}`}
         actions={
+          <div className="flex flex-wrap gap-2">
+          <Link href={`/app/reports/staff?period=${period}`} className={buttonClass("secondary")}>
+            Staff hours &amp; commission
+          </Link>
           <form action={sendSummaryNow}>
             <button className={buttonClass("secondary")}>Send today&apos;s summary to owners</button>
           </form>
+          </div>
         }
       />
       {sent !== undefined && (

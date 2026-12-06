@@ -17,6 +17,8 @@ Choose exactly one intent:
 - layby_payment: an instalment paid on an existing lay-bye ("LB-3 paid 200 cash"): layby_no, amount, payment_method.
 - layby_collect: a fully paid lay-bye was collected ("LB-3 collected"): layby_no.
 - cash_up: the end-of-day count of takings ("cash up", "till count", "closing: cash 2900 card 450 OM 300").
+- clock_in / clock_out: the staff member is starting or ending their working day ("in", "clocking in", "I'm at work", "ke fitlhile" / "out", "knocking off", "going home", "ke a tsamaya").
+- my_sales: the staff member asks about their OWN sales or commission ("my sales today", "how much have I sold this month", "my commission"); put the period in period.
 - stock_count: staff physically counted stock and report how many there are ("count cement 48", "stock take: rebar y12 30, river sand 3 loads", "re baleletse"). One item per product; qty = the number counted (0 is allowed). Not stock arriving (stock_in) and not a question (check_stock).
 - record_expense: the shop spent money on running costs, not stock for resale ("paid 350 for diesel", "spent 120 on airtime", "rent 4500 paid by EFT", "paid casuals 600"). Goods bought for resale are stock_in.
 - check_stock: how much of something is in stock.

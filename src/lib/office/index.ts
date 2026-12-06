@@ -6,6 +6,7 @@ import { answerBalance, answerQuestion, answerReport, answerStockOrPrice } from 
 import { readReceipt, type ReceiptReading } from "@/lib/ai/receipt";
 import { guessCategory } from "@/lib/expenses";
 import { answerPending, continuePending, decideApproval, describePending, parseExpenseDetails, startDraft, startReceiptExpense, type PendingPayload } from "./flows";
+import { clockIn, clockOut, mySales } from "./staff-time";
 import { continueOrderPending, handleOrderButton, handleOrderIntent } from "./orders";
 
 /**
@@ -40,6 +41,10 @@ const NULL_FIELDS = {
 export function parseCommand(text: string): Interpretation {
   const t = text.trim().toLowerCase().replace(/[?!.]+$/, "");
   if (/^(hi|hello|dumela|help|menu|start)$/.test(t)) return { ...NULL_FIELDS, intent: "help" };
+  if (/^(clock(ed|ing)?[\s-]?in|in|signing in|sign in|ke fitlhile)$/.test(t)) return { ...NULL_FIELDS, intent: "clock_in" };
+  if (/^(clock(ed|ing)?[\s-]?out|out|signing (out|off)|sign out|knock(ing)? off|ke a tsamaya)$/.test(t)) return { ...NULL_FIELDS, intent: "clock_out" };
+  const mine = /^my (sales|commission)(?: (today|yesterday|this week|last week|this month|last month))?$/.exec(t);
+  if (mine) return { ...NULL_FIELDS, intent: "my_sales", period: (mine[2]?.replace(" ", "_") ?? (mine[1] === "commission" ? "this_month" : "today")) as Interpretation["period"] };
 
   const count = /^(?:stock[\s-]?count|stock[\s-]?take|count(?:ed)?)\b\s*[:\-]?\s*(.*)$/.exec(t);
   if (count) {
@@ -146,6 +151,7 @@ const HELP = (name: string, shop: string) =>
   "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
   "• _cash up: cash 2900, card 450, orange money 300_\n" +
   "• _layby for Kabelo: 2 paint, deposit 500 cash_ / _LB-00001 paid 200 cash_ / _LB-00001 collected_\n" +
+  "• _in_ / _out_ (clock in and out) · _my sales this month_\n" +
   "• _count: cement 48, rebar y12 30_ (after counting the shelves)\n" +
   "• _paid 350 for diesel, cash_ (or send a photo of the receipt)\n" +
   "• _how much rebar do we have?_ / _price of IBR sheets_\n" +
@@ -286,6 +292,16 @@ export async function handleOffice(ctx: Context): Promise<void> {
       await answerPending(ctx, payload, expired, it.intent === "confirm");
       return;
 
+
+    case "clock_in":
+      await clockIn(ctx);
+      return;
+    case "clock_out":
+      await clockOut(ctx);
+      return;
+    case "my_sales":
+      await mySales(ctx, it);
+      return;
 
     case "record_expense":
     case "stock_count":

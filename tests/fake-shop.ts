@@ -84,6 +84,9 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const orders: OrderInfo[] = [];
   const approvals: { id: string; businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; reason: string; status: string }[] = [];
   const cashUps: { cash: number; card: number; mobile: number; date: string }[] = [];
+  const saleUsers: string[] = []; // who recorded each sale (same order as `sales`)
+  const shifts: { userId: string; from: Date; to: Date | null }[] = [];
+  const commissionBp: Record<string, number> = { u1: 250 };
   const stockCounts: { countNo: string; userId: string; approvedBy: string | null; items: { productId: string; counted: number }[] }[] = [];
   const receipts: { id: string; userId: string; mimeType: string; size: number }[] = [];
   const expenses: { expenseNo: string; userId: string; date: string; category: string; description: string; payee: string | null; amount: number; vat: number; method: string; receiptId: string | null }[] = [];
@@ -214,6 +217,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
     },
     async createSale(input) {
       sales.push({ customerId: input.customerId, method: input.method, items: input.items });
+      saleUsers.push(input.userId);
       let total = 0;
       for (const it of input.items) {
         const p = products.find((x) => x.id === it.productId)!;
@@ -492,6 +496,23 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       const expectedCash = 300000, expectedCard = 0, expectedMobile = 50000;
       return { expectedCash, expectedCard, expectedMobile, difference: input.cash + input.card + input.mobile - (expectedCash + expectedCard + expectedMobile) };
     },
+    async clockIn(_b, userId) {
+      const open = shifts.find((s) => s.userId === userId && !s.to);
+      if (open) return { at: open.from, started: false };
+      shifts.push({ userId, from: clock, to: null });
+      return { at: clock, started: true };
+    },
+    async clockOut(userId) {
+      const open = shifts.find((s) => s.userId === userId && !s.to);
+      if (!open) return null;
+      open.to = clock;
+      return { from: open.from, to: clock };
+    },
+    async staffSales(_b, userId) {
+      const mine = sales.filter((_s, i) => saleUsers[i] === userId);
+      const total = mine.reduce((t, s) => t + s.items.reduce((a, i) => a + Math.round(i.qty * (i.unitPrice ?? products.find((p) => p.id === i.productId)!.price)), 0), 0);
+      return { count: mine.length, total, salesExcl: Math.round(total / 1.14), commissionBp: commissionBp[userId] ?? 0 };
+    },
     async applyStockCount(input) {
       const countNo = `SC-${String(stockCounts.length + 1).padStart(5, "0")}`;
       stockCounts.push({ countNo, userId: input.userId, approvedBy: input.approvedBy, items: input.items });
@@ -571,5 +592,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
 }

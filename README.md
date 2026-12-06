@@ -46,7 +46,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Phase 2 complete.** | |
 | ✅ **Expenses**: typed on WhatsApp ("paid 350 for diesel, cash") or a **receipt photo** read by the AI (Claude/OpenAI; with DeepSeek or no AI, staff type the amount); confirm → saved with the photo; cash expenses come out of the expected cash at cash-up; owners alerted when staff record one; dashboard page by month and category with receipt upload; **net profit** in reports | `src/lib/ai/receipt.ts`, `0015_expenses.sql`, `src/app/app/expenses` |
 | ✅ **Stock counts**: "count: cement 48, rebar y12 30" on WhatsApp shows counted vs system, then adjusts stock; staff counts that change stock need an owner/manager's approval; dashboard count sheet; history with the value of differences at cost | `0016_stock_counts.sql`, `src/app/app/products/count` |
-| ⏳ Phase 3 next: staff clock-in and commission, branches and transfers, accounting export, loyalty | |
+| ✅ **Staff time and commission**: "in" / "out" on WhatsApp (clock-out shows hours and the day's sales), "my sales this month" with commission; Reports → Staff shows who's at work, days, hours, sales and commission per person; owners set commission %; managers can clock out someone who forgot | `0017_staff_time.sql`, `src/lib/office/staff-time.ts`, `src/app/app/reports/staff` |
+| ⏳ Phase 3 next: branches and transfers, accounting export, loyalty | |
 
 ## Run it locally with Docker (recommended)
 

@@ -351,6 +351,13 @@ export interface Repo {
   staffById(userId: string): Promise<StaffContact | null>;
   submitCashUp(input: { businessId: string; userId: string; date: string; cash: number; card: number; mobile: number; notes: string | null }): Promise<{ expectedCash: number; expectedCard: number; expectedMobile: number; difference: number }>;
 
+  // Staff time and commission
+  clockIn(businessId: string, userId: string): Promise<{ at: Date; started: boolean }>;
+  /** null when the person wasn't clocked in. */
+  clockOut(userId: string): Promise<{ from: Date; to: Date } | null>;
+  /** Completed sales the person recorded in [from, to), excl. VAT, and their commission rate. */
+  staffSales(businessId: string, userId: string, from: Date, to: Date): Promise<{ count: number; salesExcl: number; total: number; commissionBp: number }>;
+
   // Stock counts
   applyStockCount(input: {
     businessId: string;

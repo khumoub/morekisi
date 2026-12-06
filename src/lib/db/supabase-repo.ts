@@ -891,6 +891,42 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       };
     },
 
+    async clockIn(businessId, userId) {
+      const { data, error } = await db.rpc("clock_in", { p_business: businessId, p_user: userId }).single();
+      if (error) fail("clockIn", error);
+      const r = data as { clock_in: string; started: boolean };
+      return { at: new Date(r.clock_in), started: r.started };
+    },
+
+    async clockOut(userId) {
+      const { data, error } = await db.rpc("clock_out", { p_user: userId });
+      if (error) fail("clockOut", error);
+      const r = (data as { clock_in: string; clock_out: string }[])[0];
+      return r ? { from: new Date(r.clock_in), to: new Date(r.clock_out) } : null;
+    },
+
+    async staffSales(businessId, userId, from, to) {
+      const [sales, user] = await Promise.all([
+        db
+          .from("sales")
+          .select("total, subtotal_excl")
+          .eq("business_id", businessId)
+          .eq("created_by", userId)
+          .eq("status", "completed")
+          .gte("created_at", from.toISOString())
+          .lt("created_at", to.toISOString()),
+        db.from("business_users").select("commission_bp").eq("id", userId).single(),
+      ]);
+      if (sales.error) fail("staffSales", sales.error);
+      const rows = sales.data ?? [];
+      return {
+        count: rows.length,
+        salesExcl: rows.reduce((t, r) => t + Number(r.subtotal_excl), 0),
+        total: rows.reduce((t, r) => t + Number(r.total), 0),
+        commissionBp: Number(user.data?.commission_bp ?? 0),
+      };
+    },
+
     async applyStockCount({ businessId, userId, approvedBy, items }) {
       const { data, error } = await db.rpc("apply_stock_count", {
         p_business: businessId,

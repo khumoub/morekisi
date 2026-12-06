@@ -22,6 +22,9 @@ export const INTENTS = [
   "create_layby", // "layby for Kabelo: 2 paint, deposit 500 cash"
   "layby_payment", // "LB-00003 paid 200 orange money"
   "layby_collect", // "LB-00003 collected"
+  "clock_in", // "in", "clocking in", "ke fitlhile"
+  "clock_out", // "out", "knocking off", "ke a tsamaya"
+  "my_sales", // "my sales this month", "how much commission do I have"
   "stock_count", // "count: cement 48, rebar y12 30" — what is physically on the shelf
   "record_expense", // "paid 350 for diesel", "rent 4500 eft to Mr Dintwe"
   "check_stock", // "how much rebar do we have"
