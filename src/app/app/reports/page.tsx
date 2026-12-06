@@ -101,6 +101,9 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           <Link href={`/app/reports/staff?period=${period}`} className={buttonClass("secondary")}>
             Staff hours &amp; commission
           </Link>
+          <Link href="/app/reports/export" className={buttonClass("secondary")}>
+            Accounting export
+          </Link>
           <form action={sendSummaryNow}>
             <button className={buttonClass("secondary")}>Send today&apos;s summary to owners</button>
           </form>
