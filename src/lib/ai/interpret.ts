@@ -17,6 +17,7 @@ Choose exactly one intent:
 - layby_payment: an instalment paid on an existing lay-bye ("LB-3 paid 200 cash"): layby_no, amount, payment_method.
 - layby_collect: a fully paid lay-bye was collected ("LB-3 collected"): layby_no.
 - cash_up: the end-of-day count of takings ("cash up", "till count", "closing: cash 2900 card 450 OM 300").
+- transfer_stock: stock is sent from this branch to another branch of the same shop ("send 20 cement to Tlokweng", "move 5 rebar to the Mogoditshane shop"): items, and branch = the destination branch's name.
 - redeem_points: a customer uses their loyalty points ("Kabelo redeems 200 points", "use Mpho's points"): customer, and the number of points in amount (null if not said).
 - clock_in / clock_out: the staff member is starting or ending their working day ("in", "clocking in", "I'm at work", "ke fitlhile" / "out", "knocking off", "going home", "ke a tsamaya").
 - my_sales: the staff member asks about their OWN sales or commission ("my sales today", "how much have I sold this month", "my commission"); put the period in period.

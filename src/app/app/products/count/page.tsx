@@ -13,13 +13,16 @@ const qty = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.to
 const signed = (n: number) => (n > 0 ? `+${qty(n)}` : n < 0 ? `−${qty(-n)}` : "0");
 const money = (n: number) => (n < 0 ? `−${formatPula(-n)}` : n > 0 ? `+${formatPula(n)}` : formatPula(0));
 
-export default async function StockCountPage({ searchParams }: { searchParams: Promise<{ done?: string }> }) {
+export default async function StockCountPage({ searchParams }: { searchParams: Promise<{ done?: string; branch?: string }> }) {
   const { current } = await requireRole("manager");
-  const { done } = await searchParams;
+  const { done, branch: wanted } = await searchParams;
   const db = adminClient();
-  const [{ data: active }, { data: stock }, { data: counts }] = await Promise.all([
+  const { data: branches } = await db.from("branches").select("id, name").eq("business_id", current.businessId).eq("active", true).order("is_main", { ascending: false }).order("name");
+  const branch = (branches ?? []).find((b) => b.id === wanted) ?? (branches ?? [])[0];
+  const [{ data: active }, { data: stock }, { data: atBranch }, { data: counts }] = await Promise.all([
     db.from("products").select("id").eq("business_id", current.businessId).eq("active", true).eq("track_stock", true),
     db.from("product_stock").select("product_id, name, unit, on_hand").eq("business_id", current.businessId).eq("track_stock", true).order("name"),
+    db.from("branch_stock").select("product_id, on_hand").eq("branch_id", branch?.id ?? ""),
     db
       .from("stock_counts")
       .select("id, count_no, lines, lines_changed, variance_value, channel, created_at, counter:business_users!stock_counts_counted_by_fkey(name), approver:business_users!stock_counts_approved_by_fkey(name), stock_count_items(description, system_qty, counted_qty, variance)")
@@ -28,7 +31,10 @@ export default async function StockCountPage({ searchParams }: { searchParams: P
       .limit(20),
   ]);
   const activeIds = new Set((active ?? []).map((p) => p.id));
-  const products = (stock ?? []).filter((p) => activeIds.has(p.product_id));
+  // System quantities at the chosen branch
+  const products = (stock ?? [])
+    .filter((p) => activeIds.has(p.product_id))
+    .map((p) => ({ ...p, on_hand: Number((atBranch ?? []).find((s) => s.product_id === p.product_id)?.on_hand ?? 0) }));
   const justDone = done ? counts?.find((c) => c.id === done) : null;
 
   return (
@@ -52,6 +58,21 @@ export default async function StockCountPage({ searchParams }: { searchParams: P
             </p>
           ) : (
             <ActionForm action={submitCount} submitLabel="Apply count">
+              {(branches ?? []).length > 1 && (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span>Counting at:</span>
+                  {branches!.map((b) => (
+                    <Link
+                      key={b.id}
+                      href={`/app/products/count?branch=${b.id}`}
+                      className={`rounded-lg px-3 py-1 ${b.id === branch?.id ? "bg-emerald-700 text-white" : "ring-1 ring-neutral-200 dark:ring-neutral-800"}`}
+                    >
+                      {b.name}
+                    </Link>
+                  ))}
+                </div>
+              )}
+              <input type="hidden" name="branch_id" value={branch?.id ?? ""} />
               <table className="w-full text-sm">
                 <thead className="text-left text-neutral-500">
                   <tr className="border-b border-neutral-200 dark:border-neutral-800">

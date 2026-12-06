@@ -20,6 +20,7 @@ export async function submitCount(_prev: ActionResult, form: FormData): Promise<
     p_user: current.userId,
     p_items: items,
     p_channel: "dashboard",
+    p_branch: String(form.get("branch_id") ?? "") || null,
   });
   if (error) return { error: error.message };
   redirect(`/app/products/count?done=${encodeURIComponent((data as { id: string }).id)}`);

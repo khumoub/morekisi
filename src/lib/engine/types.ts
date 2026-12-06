@@ -363,6 +363,22 @@ export interface Repo {
   /** Turns points into account credit. */
   redeemPoints(input: { businessId: string; userId: string; customerId: string; points: number }): Promise<{ receiptNo: string; value: number; pointsLeft: number; customerWaId: string | null }>;
 
+  // Branches
+  /** Active branches, main first. */
+  branches(businessId: string): Promise<{ id: string; name: string; isMain: boolean }[]>;
+  /** Where a staff member works (their branch, else the main branch). */
+  staffBranch(businessId: string, userId: string): Promise<{ id: string; name: string }>;
+  /** On hand per branch for these products (only branches that have had stock). */
+  branchStock(businessId: string, productIds: string[]): Promise<{ productId: string; branchId: string; onHand: number }[]>;
+  transferStock(input: {
+    businessId: string;
+    userId: string;
+    fromBranch: string;
+    toBranch: string;
+    approvedBy: string | null;
+    items: { productId: string; qty: number }[];
+  }): Promise<{ transferNo: string }>;
+
   // Stock counts
   applyStockCount(input: {
     businessId: string;

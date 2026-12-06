@@ -48,7 +48,9 @@ export type Draft =
   /** Loyalty points → credit on the customer's account. `points` null = all they have. */
   | { kind: "redeem"; customer: DraftCustomer | null; points: number | null }
   /** Shelf count: `qty` is the number counted. Staff counts that change stock need approval. */
-  | { kind: "stock_count"; lines: DraftLine[]; approvalReason?: string; approvedBy?: string }
+  | { kind: "stock_count"; lines: DraftLine[]; approvalReason?: string; approvedBy?: string; branchName?: string }
+  /** Stock sent from one branch to another. Staff transfers need approval. */
+  | { kind: "transfer"; lines: DraftLine[]; from: { id: string; name: string }; to: { id: string; name: string }; approvalReason?: string; approvedBy?: string }
   /** A quotation. `customer.isNew` here means "just a name" — no customer record is created. */
   | { kind: "quote"; lines: DraftLine[]; customer: DraftCustomer | null; approvalReason?: string }
   | { kind: "quote_accept"; quoteId: string; quoteNo: string; method: PaymentMethod; methodDefaulted: boolean }
@@ -100,6 +102,40 @@ const toResolved = (m: ProductMatch): ResolvedProduct => ({
 // ───────────────────────── Starting a draft from the AI's interpretation ─────────────────────────
 
 export async function startDraft(ctx: Context, it: Interpretation): Promise<void> {
+  if (it.intent === "transfer_stock") {
+    if (ctx.party.kind !== "staff") return;
+    const branches = await ctx.repo.branches(ctx.business.id);
+    if (branches.length < 2) {
+      await ctx.reply({ type: "text", text: "🏬 Your shop has one branch. The owner can add branches in the dashboard (Shop settings → Branches)." });
+      return;
+    }
+    const want = it.branch?.toLowerCase().replace(/\b(branch|shop|store)\b/g, "").trim() ?? "";
+    const to = want ? branches.filter((b) => b.name.toLowerCase().includes(want) || want.includes(b.name.toLowerCase())) : [];
+    if (to.length !== 1) {
+      await ctx.reply({
+        type: "text",
+        text: `${want ? `I couldn't tell which branch *${it.branch}* is.` : "Which branch should the stock go to?"} Your branches: ${branches.map((b) => `*${b.name}*`).join(", ")}.\nFor example: *send 20 cement to ${branches[1].name}*`,
+      });
+      return;
+    }
+    if (it.items.length === 0 || it.items.some((i) => i.qty === null || i.qty <= 0)) {
+      await ctx.reply({ type: "text", text: `What should go to ${to[0].name}, and how many? For example: *send 20 cement to ${to[0].name}*` });
+      return;
+    }
+    const from = await ctx.repo.staffBranch(ctx.business.id, ctx.party.user.id);
+    if (from.id === to[0].id) {
+      await ctx.reply({ type: "text", text: `You're at *${from.name}* already. Transfers go from your branch to another one.` });
+      return;
+    }
+    await advance(ctx, {
+      kind: "transfer",
+      lines: it.items.map((i) => ({ text: i.product, qty: i.qty!, unitPrice: null, product: null })),
+      from,
+      to: { id: to[0].id, name: to[0].name },
+    });
+    return;
+  }
+
   if (it.intent === "redeem_points") {
     const points = it.amount !== null && it.amount > 0 ? Math.floor(it.amount) : null;
     await advance(ctx, { kind: "redeem", customer: it.customer ? { text: it.customer, id: null, name: null, isNew: false } : null, points });
@@ -469,6 +505,28 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
     draft.approvalReason = reasons.length ? reasons.join("; ") : undefined;
   }
 
+  if (draft.kind === "transfer" || draft.kind === "stock_count") {
+    const untracked = draft.lines.find((l) => !l.product!.trackStock);
+    if (untracked) {
+      await clear(ctx);
+      await ctx.reply({ type: "text", text: `*${untracked.product!.name}* isn't stock-tracked, so it can't be ${draft.kind === "transfer" ? "transferred" : "counted"}. Send it again without it.` });
+      return;
+    }
+  }
+
+  if (draft.kind === "transfer") {
+    const stock = await repo.branchStock(business.id, draft.lines.map((l) => l.product!.id));
+    for (const l of draft.lines) l.product!.onHand = stock.find((s) => s.productId === l.product!.id && s.branchId === draft.from.id)?.onHand ?? 0;
+    const short = draft.lines.find((l) => l.qty > (l.product!.onHand ?? 0));
+    if (short) {
+      await clear(ctx);
+      await ctx.reply({ type: "text", text: `⚠️ *${draft.from.name}* only has ${fmtQty(short.product!.onHand ?? 0)} ${short.product!.unit} of *${short.product!.name}*. Nothing was transferred.` });
+      return;
+    }
+    const role = ctx.party.kind === "staff" ? ctx.party.user.role : "staff";
+    draft.approvalReason = role === "staff" && !draft.approvedBy ? "stock transfer by staff" : undefined;
+  }
+
   if (draft.kind === "redeem") {
     const lp = await repo.customerPoints(business.id, draft.customer!.id!);
     const problem = !lp.enabled
@@ -489,11 +547,12 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
   }
 
   if (draft.kind === "stock_count") {
-    const untracked = draft.lines.find((l) => !l.product!.trackStock);
-    if (untracked) {
-      await clear(ctx);
-      await ctx.reply({ type: "text", text: `*${untracked.product!.name}* isn't stock-tracked, so it can't be counted. Send the count again without it.` });
-      return;
+    // Shops with several branches count per branch: compare with what this person's branch holds
+    if (ctx.party.kind === "staff" && (await repo.branches(business.id)).length > 1) {
+      const branch = await repo.staffBranch(business.id, ctx.party.user.id);
+      const stock = await repo.branchStock(business.id, draft.lines.map((l) => l.product!.id));
+      for (const l of draft.lines) l.product!.onHand = stock.find((s) => s.productId === l.product!.id && s.branchId === branch.id)?.onHand ?? 0;
+      draft.branchName = branch.name;
     }
     const ids = draft.lines.map((l) => l.product!.id);
     if (new Set(ids).size !== ids.length) {
@@ -572,6 +631,14 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     ].join("\n");
   }
 
+  if (draft.kind === "transfer") {
+    return [
+      `🚚 *Transfer: ${draft.from.name} → ${draft.to.name}*`,
+      "",
+      ...draft.lines.map((l) => `${fmtQty(l.qty)} ${l.product!.unit} ${l.product!.name} _(${draft.from.name} has ${fmtQty(l.product!.onHand ?? 0)})_`),
+    ].join("\n");
+  }
+
   if (draft.kind === "redeem") {
     const [lp, bal] = await Promise.all([repo.customerPoints(business.id, draft.customer!.id!), repo.customerBalance(draft.customer!.id!)]);
     const value = draft.points! * lp.pointValue;
@@ -595,7 +662,7 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     });
     const changes = draft.lines.filter((l) => l.qty !== (l.product!.onHand ?? l.product!.available)).length;
     return [
-      "📋 *Stock count*",
+      `📋 *Stock count${draft.branchName ? `: ${draft.branchName}` : ""}*`,
       "",
       ...lines,
       "",
@@ -866,7 +933,7 @@ export async function decideApproval(ctx: Context, approvalId: string, approve: 
   }
   const draft = (approval.payload as { draft: Draft }).draft;
   if ("approvalReason" in draft) draft.approvalReason = undefined;
-  if (draft.kind === "stock_count") draft.approvedBy = approver.id;
+  if (draft.kind === "stock_count" || draft.kind === "transfer") draft.approvedBy = approver.id;
   const asRequester: Context = {
     ...ctx,
     party: { kind: "staff", user: { id: requester.userId, name: requester.name, role: requester.role } },
@@ -1049,6 +1116,22 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
           text: `🧮 Cash-up by ${ctx.party.user.name} for ${draft.date}: ${verdict.replace(/\*/g, "")} Declared ${formatPula(draft.cash + draft.card + draft.mobile)}, expected ${formatPula(r.expectedCash + r.expectedCard + r.expectedMobile)}.`,
         });
       }
+      return;
+    }
+
+    if (draft.kind === "transfer") {
+      const r = await repo.transferStock({
+        businessId: business.id,
+        userId,
+        fromBranch: draft.from.id,
+        toBranch: draft.to.id,
+        approvedBy: draft.approvedBy ?? null,
+        items: draft.lines.map((l) => ({ productId: l.product!.id, qty: l.qty })),
+      });
+      await ctx.reply({
+        type: "text",
+        text: [`✅ Transfer *${r.transferNo}* done: ${draft.from.name} → ${draft.to.name}`, ...draft.lines.map((l) => `• ${fmtQty(l.qty)} ${l.product!.unit} ${l.product!.name}`)].join("\n"),
+      });
       return;
     }
 

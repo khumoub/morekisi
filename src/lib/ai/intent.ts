@@ -22,6 +22,7 @@ export const INTENTS = [
   "create_layby", // "layby for Kabelo: 2 paint, deposit 500 cash"
   "layby_payment", // "LB-00003 paid 200 orange money"
   "layby_collect", // "LB-00003 collected"
+  "transfer_stock", // "send 20 cement to Tlokweng" — move stock to another branch
   "redeem_points", // "Kabelo redeems 200 points" — loyalty points become account credit
   "clock_in", // "in", "clocking in", "ke fitlhile"
   "clock_out", // "out", "knocking off", "ke a tsamaya"
@@ -64,6 +65,7 @@ export const interpretationSchema = z.object({
   reason: z.string().nullable(), // for order_action reject/cancel
   expense_category: z.enum(EXPENSE_CATEGORIES).nullable(), // for record_expense
   description: z.string().nullable(), // for record_expense: what the money was for
+  branch: z.string().nullable(), // for transfer_stock: the branch the stock goes to
   takings: z.object({ cash: z.number().nullable(), card: z.number().nullable(), mobile: z.number().nullable() }).nullable(), // cash_up, Pula
   question: z.string().nullable(), // for "ask": the question restated clearly
   reply: z.string().nullable(), // for "unclear"/"help": what to say back
@@ -78,7 +80,7 @@ const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type:
 export const interpretationJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "layby_no", "order_action", "reason", "expense_category", "description", "takings", "question", "reply", "language"],
+  required: ["intent", "items", "customer", "payment_method", "amount", "supplier", "period", "quote_no", "order_no", "layby_no", "order_action", "reason", "expense_category", "description", "branch", "takings", "question", "reply", "language"],
   properties: {
     intent: { type: "string", enum: [...INTENTS] },
     items: {
@@ -106,6 +108,7 @@ export const interpretationJsonSchema = {
     reason: nullable({ type: "string" }),
     expense_category: nullable({ type: "string", enum: [...EXPENSE_CATEGORIES] }),
     description: nullable({ type: "string" }),
+    branch: nullable({ type: "string" }),
     takings: nullable({
       type: "object",
       additionalProperties: false,

@@ -22,10 +22,20 @@ export async function answerStockOrPrice(ctx: Context, kind: "stock" | "price", 
     return;
   }
   const out: string[] = [];
+  const branches = kind === "stock" ? await ctx.repo.branches(ctx.business.id) : [];
   for (const q of queries.slice(0, 5)) {
     const matches = await ctx.repo.matchProducts(ctx.business.id, q);
     if (matches.length === 0) out.push(`• I couldn't find "${q}".`);
-    else out.push(...matches.map((p) => (kind === "stock" ? stockLine(p) : `• *${p.name}*: ${formatPula(p.price)} / ${p.unit}`)));
+    else if (kind !== "stock") out.push(...matches.map((p) => `• *${p.name}*: ${formatPula(p.price)} / ${p.unit}`));
+    else {
+      const perBranch = branches.length > 1 ? await ctx.repo.branchStock(ctx.business.id, matches.map((m) => m.id)) : [];
+      for (const p of matches) {
+        out.push(stockLine(p));
+        if (branches.length > 1 && p.trackStock) {
+          out.push(`   ${branches.map((b) => `${b.name} ${fmtQty(perBranch.find((s) => s.productId === p.id && s.branchId === b.id)?.onHand ?? 0)}`).join(" · ")}`);
+        }
+      }
+    }
   }
   await ctx.reply({ type: "text", text: [...new Set(out)].join("\n") });
 }

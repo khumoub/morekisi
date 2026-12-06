@@ -891,6 +891,40 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       };
     },
 
+    async branches(businessId) {
+      const { data, error } = await db.from("branches").select("id, name, is_main").eq("business_id", businessId).eq("active", true).order("is_main", { ascending: false }).order("name");
+      if (error) fail("branches", error);
+      return (data ?? []).map((b) => ({ id: b.id, name: b.name, isMain: b.is_main }));
+    },
+
+    async staffBranch(businessId, userId) {
+      const { data: id, error } = await db.rpc("default_branch", { p_business: businessId, p_user: userId });
+      if (error) fail("staffBranch", error);
+      const { data, error: e2 } = await db.from("branches").select("id, name").eq("id", id as string).single();
+      if (e2) fail("staffBranch", e2);
+      return { id: data.id, name: data.name };
+    },
+
+    async branchStock(businessId, productIds) {
+      if (productIds.length === 0) return [];
+      const { data, error } = await db.from("branch_stock").select("product_id, branch_id, on_hand").eq("business_id", businessId).in("product_id", productIds);
+      if (error) fail("branchStock", error);
+      return (data ?? []).map((r) => ({ productId: r.product_id, branchId: r.branch_id, onHand: Number(r.on_hand) }));
+    },
+
+    async transferStock({ businessId, userId, fromBranch, toBranch, approvedBy, items }) {
+      const { data, error } = await db.rpc("transfer_stock", {
+        p_business: businessId,
+        p_user: userId,
+        p_from: fromBranch,
+        p_to: toBranch,
+        p_items: items.map((i) => ({ product_id: i.productId, qty: i.qty })),
+        p_approved_by: approvedBy,
+      });
+      if (error) fail("transferStock", error);
+      return { transferNo: (data as { transfer_no: string }).transfer_no };
+    },
+
     async customerPoints(businessId, customerId) {
       const [b, p] = await Promise.all([
         db.from("businesses").select("loyalty_enabled, loyalty_point_value, loyalty_min_redeem").eq("id", businessId).single(),

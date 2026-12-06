@@ -61,13 +61,14 @@ const NULLS = {
   reason: null,
   expense_category: null,
   description: null,
+  branch: null,
   takings: null,
   question: null,
   reply: null,
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string> } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -84,6 +85,13 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const orders: OrderInfo[] = [];
   const approvals: { id: string; businessId: string; requestedBy: string; kind: string; payload: unknown; summary: string; reason: string; status: string }[] = [];
   const cashUps: { cash: number; card: number; mobile: number; date: string }[] = [];
+  // Branches: one (main) by default; tests can add more. Stock per branch for tracked products.
+  const branches = opts.branches ?? [{ id: "br1", name: "Main shop", isMain: true }];
+  const staffBranches: Record<string, string> = opts.staffBranches ?? {};
+  const branchQty = new Map<string, number>(); // `${branchId}:${productId}`, defaults to all stock at the main branch
+  const qtyAt = (branchId: string, productId: string) =>
+    branchQty.get(`${branchId}:${productId}`) ?? (branchId === branches[0].id ? products.find((p) => p.id === productId)!.onHand : 0);
+  const transfers: { transferNo: string; from: string; to: string; approvedBy: string | null; items: { productId: string; qty: number }[] }[] = [];
   const loyalty = { enabled: true, points: { c1: 340 } as Record<string, number> };
   const saleUsers: string[] = []; // who recorded each sale (same order as `sales`)
   const shifts: { userId: string; from: Date; to: Date | null }[] = [];
@@ -497,6 +505,25 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       const expectedCash = 300000, expectedCard = 0, expectedMobile = 50000;
       return { expectedCash, expectedCard, expectedMobile, difference: input.cash + input.card + input.mobile - (expectedCash + expectedCard + expectedMobile) };
     },
+    async branches() {
+      return branches;
+    },
+    async staffBranch(_b, userId) {
+      const b = branches.find((x) => x.id === staffBranches[userId]) ?? branches[0];
+      return { id: b.id, name: b.name };
+    },
+    async branchStock(_b, productIds) {
+      return branches.flatMap((b) => productIds.map((productId) => ({ productId, branchId: b.id, onHand: qtyAt(b.id, productId) })));
+    },
+    async transferStock(input) {
+      for (const i of input.items) {
+        branchQty.set(`${input.fromBranch}:${i.productId}`, qtyAt(input.fromBranch, i.productId) - i.qty);
+        branchQty.set(`${input.toBranch}:${i.productId}`, qtyAt(input.toBranch, i.productId) + i.qty);
+      }
+      const transferNo = `TR-${String(transfers.length + 1).padStart(5, "0")}`;
+      transfers.push({ transferNo, from: input.fromBranch, to: input.toBranch, approvedBy: input.approvedBy, items: input.items });
+      return { transferNo };
+    },
     async customerPoints(_b, customerId) {
       return { enabled: loyalty.enabled, points: loyalty.points[customerId] ?? 0, pointValue: 10, minRedeem: 100 };
     },
@@ -603,5 +630,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
 }

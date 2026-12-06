@@ -40,6 +40,9 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         actions={
           canEdit && (
             <>
+              <Link href="/app/products/transfers" className={buttonClass("secondary")}>
+                Transfers
+              </Link>
               <Link href="/app/products/count" className={buttonClass("secondary")}>
                 Stock count
               </Link>

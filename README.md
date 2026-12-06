@@ -6,7 +6,7 @@ Morekisi turns a shop's WhatsApp number into its **online shop**, its **customer
 
 The first market is hardware shops and small wholesalers in Botswana. See [`SPEC.md`](SPEC.md) for the full product specification and build plan.
 
-## Status: Phase 1 and Phase 2 complete, Phase 3 in progress
+## Status: Phases 1, 2 and 3 complete
 
 | Done | |
 |---|---|
@@ -49,7 +49,8 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Staff time and commission**: "in" / "out" on WhatsApp (clock-out shows hours and the day's sales), "my sales this month" with commission; Reports → Staff shows who's at work, days, hours, sales and commission per person; owners set commission %; managers can clock out someone who forgot | `0017_staff_time.sql`, `src/lib/office/staff-time.ts`, `src/app/app/reports/staff` |
 | ✅ **Accounting export**: sales, sales lines, money received and expenses as CSV for any date range (Excel/Sage/QuickBooks/Pastel-friendly, formula-safe), plus a VAT summary (output VAT on sales − input VAT on expense slips) | `src/lib/reports/export.ts`, `src/app/app/reports/export` |
 | ✅ **Loyalty points** (opt-in, Shop settings): earned on money customers actually pay (paid sales, account and lay-bye payments, online payments; taken back if a sale is voided); "Kabelo redeems 200 points" turns them into account credit and tells the customer; points in balances and the customer's "my account" | `0018_loyalty.sql` |
-| ⏳ Phase 3 next: branches and stock transfers | |
+| ✅ **Branches and stock transfers**: every shop has a main branch; staff are assigned a branch and their sales, stock received and counts are recorded there; "send 20 cement to Tlokweng" on WhatsApp (staff transfers need approval) or the Transfers page; stock answers and the transfers page show stock per branch; counts are per branch | `0019_branches.sql`, `src/app/app/settings/branches`, `src/app/app/products/transfers` |
+| ✅ **Phase 3 complete.** Next: Phase 4 (network features: financing, supplier network, marketplace, benchmarks) needs partners and real shops' data first | |
 
 ## Run it locally with Docker (recommended)
 

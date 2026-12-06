@@ -31,6 +31,7 @@ const NULL_FIELDS = {
   reason: null,
   expense_category: null,
   description: null,
+  branch: null,
   takings: null,
   question: null,
   reply: null,
@@ -43,6 +44,11 @@ export function parseCommand(text: string): Interpretation {
   if (/^(hi|hello|dumela|help|menu|start)$/.test(t)) return { ...NULL_FIELDS, intent: "help" };
   if (/^(clock(ed|ing)?[\s-]?in|in|signing in|sign in|ke fitlhile)$/.test(t)) return { ...NULL_FIELDS, intent: "clock_in" };
   if (/^(clock(ed|ing)?[\s-]?out|out|signing (out|off)|sign out|knock(ing)? off|ke a tsamaya)$/.test(t)) return { ...NULL_FIELDS, intent: "clock_out" };
+  const transfer = /^(?:transfer|move|send)\s+(.+?)\s+to\s+(?:the\s+)?(.+?)(?:\s+(?:branch|shop))?$/.exec(t);
+  if (transfer) {
+    const items = parseCountItems(transfer[1]);
+    if (items && items.length) return { ...NULL_FIELDS, intent: "transfer_stock", items, branch: transfer[2] };
+  }
   const redeem = /^(?:(.+?)\s+redeems?\s+(\d+)?\s*points?|redeem\s+(\d+)?\s*points?\s+(?:for\s+)?(.+))$/.exec(t);
   if (redeem) {
     const customer = (redeem[1] ?? redeem[4]).replace(/'s$/, "");
@@ -127,7 +133,8 @@ export function parseCountItems(text: string): Interpretation["items"] | null {
   for (const part of parts) {
     const after = /^(.+?)(?:\s*[:=×]\s*|\s+x\s*|\s+)(\d+(?:\.\d+)?)\s*(?:pcs|bags?|units?)?$/.exec(part);
     const before = /^(\d+(?:\.\d+)?)\s*(?:x\s*)?(.+)$/.exec(part);
-    const m = after ? { product: after[1], qty: Number(after[2]) } : before ? { product: before[2], qty: Number(before[1]) } : null;
+    // "20 cement 42.5": a leading number is the quantity (the trailing one is part of the name)
+    const m = before ? { product: before[2], qty: Number(before[1]) } : after ? { product: after[1], qty: Number(after[2]) } : null;
     if (!m || !/[a-z]/.test(m.product)) return null;
     items.push({ product: m.product.trim(), qty: m.qty, unit_price: null });
   }
@@ -157,6 +164,7 @@ const HELP = (name: string, shop: string) =>
   "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
   "• _cash up: cash 2900, card 450, orange money 300_\n" +
   "• _layby for Kabelo: 2 paint, deposit 500 cash_ / _LB-00001 paid 200 cash_ / _LB-00001 collected_\n" +
+  "• _send 20 cement to Tlokweng_ (stock to another branch)\n" +
   "• _Kabelo redeems 200 points_ (loyalty points become account credit)\n" +
   "• _in_ / _out_ (clock in and out) · _my sales this month_\n" +
   "• _count: cement 48, rebar y12 30_ (after counting the shelves)\n" +
@@ -301,6 +309,7 @@ export async function handleOffice(ctx: Context): Promise<void> {
 
 
     case "redeem_points":
+    case "transfer_stock":
       await startDraft(ctx, it);
       return;
     case "clock_in":
