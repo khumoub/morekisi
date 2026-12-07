@@ -23,6 +23,7 @@ const nav = [
   { href: "/app/settings/staff", label: "Staff", minRole: "owner" },
   { href: "/app/settings/branches", label: "Branches", minRole: "owner" },
   { href: "/app/settings/whatsapp", label: "WhatsApp", minRole: "owner" },
+  { href: "/app/settings/social", label: "Facebook & Instagram", minRole: "owner" },
   { href: "/billing", label: "Plan & billing", minRole: "owner" },
 ] as const;
 

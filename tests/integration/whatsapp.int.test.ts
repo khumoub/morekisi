@@ -11,6 +11,8 @@ import { supabaseRepo } from "@/lib/db/supabase-repo";
 import { handleInbound, handleUserIdChange } from "@/lib/engine/handle";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { FakeAI } from "../fake-shop";
+import { parseSocialWebhook } from "@/lib/social/meta";
+import { recordSocialEvents } from "@/lib/social/receive";
 
 const env = Object.fromEntries(
   readFileSync("docker/local.env", "utf8")
@@ -342,5 +344,41 @@ describe("back-in-stock alerts and reorders on the real database", () => {
     await say(buyer, "same as last time");
     expect(lastText()).toMatch(/🔁 Same as your order \*ORD-\d{5}\*/);
     expect(lastText()).toContain(`1 × ${name} @ P650.00`);
+  });
+});
+
+describe("Facebook and Instagram messages on the real database", () => {
+  it("records Messenger and Instagram chats in the inbox, once each, with the customer's name", async () => {
+    const { data: seed } = await db.from("products").select("business_id").eq("sku", "NAIL75").single();
+    const biz = seed!.business_id;
+    const pageId = String(9_000_000_000 + (run % 1_000_000_000));
+    const igId = String(8_000_000_000 + (run % 1_000_000_000));
+    // the seeded shop connects a Page + Instagram (no token needed to receive)
+    await db.from("social_accounts").update({ active: false }).eq("business_id", biz);
+    const { error } = await db.from("social_accounts").insert([
+      { business_id: biz, platform: "messenger", external_id: pageId, page_id: pageId, name: "Demo Page" },
+      { business_id: biz, platform: "instagram", external_id: igId, page_id: pageId, name: "@demo" },
+    ]);
+    expect(error).toBeNull();
+
+    const psid = `7${run}`;
+    const fb = { object: "page", entry: [{ id: pageId, messaging: [{ sender: { id: psid }, recipient: { id: pageId }, timestamp: Date.now(), message: { mid: `m_${run}`, text: "Is the shop open Sunday?" } }] }] };
+    const profile = async () => ({ name: "Boitumelo Dube", username: null });
+    expect(await recordSocialEvents(db, parseSocialWebhook(fb), profile)).toBe(1);
+    expect(await recordSocialEvents(db, parseSocialWebhook(fb), profile)).toBe(0); // Meta retry
+
+    const ig = { object: "instagram", entry: [{ id: igId, messaging: [{ sender: { id: psid }, recipient: { id: igId }, timestamp: Date.now(), message: { mid: `ig_${run}`, text: "price of wheelbarrow?" } }] }] };
+    expect(await recordSocialEvents(db, parseSocialWebhook(ig), async () => ({ name: null, username: "boi.dube" }))).toBe(1);
+
+    // a Page nobody connected is ignored
+    const stranger = { object: "page", entry: [{ id: "123456789", messaging: [{ sender: { id: "1" }, recipient: { id: "123456789" }, timestamp: 1, message: { mid: `x_${run}`, text: "hi" } }] }] };
+    expect(await recordSocialEvents(db, parseSocialWebhook(stranger), profile)).toBe(0);
+
+    const { data: convs } = await db.from("conversations").select("channel, wa_id, mode, unread_count, customers(name, wa_id)").in("wa_id", [`fb:${psid}`, `ig:${psid}`]).order("channel");
+    expect(convs!.map((c) => [c.channel, c.mode, c.unread_count, (c.customers as unknown as { name: string }).name])).toEqual([
+      ["instagram", "human", 1, "@boi.dube"],
+      ["messenger", "human", 1, "Boitumelo Dube"],
+    ]);
+    expect(convs!.every((c) => (c.customers as unknown as { wa_id: string | null }).wa_id === null)).toBe(true);
   });
 });

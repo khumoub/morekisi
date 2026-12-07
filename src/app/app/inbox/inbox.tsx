@@ -5,10 +5,30 @@ import { BotMessage, formatText } from "@/components/wa-message";
 import { formatPula } from "@/lib/money";
 import { listConversations, loadThread, sendReply, setMode, type InboxConversation, type InboxThread } from "./actions";
 
+const CHANNEL_BADGE: Record<InboxConversation["channel"], { label: string; className: string } | null> = {
+  whatsapp: null,
+  messenger: {
+    label: "Messenger",
+    className: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300",
+  },
+  instagram: {
+    label: "Instagram",
+    className: "bg-pink-100 text-pink-800 dark:bg-pink-950 dark:text-pink-300",
+  },
+};
+
+function ChannelBadge({ channel }: { channel: InboxConversation["channel"] }) {
+  const b = CHANNEL_BADGE[channel];
+  return b ? <span className={`rounded-full px-1.5 text-[10px] font-medium ${b.className}`}>{b.label}</span> : null;
+}
+
 const when = (iso: string) => {
   const d = new Date(iso);
   const today = new Date().toDateString() === d.toDateString();
-  return d.toLocaleString("en-GB", { timeZone: "Africa/Gaborone", ...(today ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "short" }) });
+  return d.toLocaleString("en-GB", {
+    timeZone: "Africa/Gaborone",
+    ...(today ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "short" }),
+  });
 };
 
 export function Inbox({ initial, initialId }: { initial: InboxConversation[]; initialId: string | null }) {
@@ -78,7 +98,8 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
                 <span className="mt-0.5 flex items-center justify-between gap-2">
                   <span className="truncate text-xs text-neutral-500">{x.lastText}</span>
                   <span className="flex shrink-0 gap-1">
-                    {x.mode === "human" && <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-medium text-amber-800">person</span>}
+                    <ChannelBadge channel={x.channel} />
+                    {x.channel === "whatsapp" && x.mode === "human" && <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-medium text-amber-800">person</span>}
                     {x.unread > 0 && <span className="rounded-full bg-emerald-600 px-1.5 text-[10px] font-medium text-white">{x.unread}</span>}
                   </span>
                 </span>
@@ -96,18 +117,27 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
           <>
             <div className="flex items-center justify-between gap-2 border-b border-neutral-200 px-4 py-2.5 dark:border-neutral-800">
               <div>
-                <p className="font-medium">{c.name}</p>
+                <p className="flex items-center gap-2 font-medium">
+                  {c.name} <ChannelBadge channel={c.channel} />
+                </p>
                 <p className="text-xs text-neutral-500">
-                  +{c.waId} · {c.mode === "human" ? "A person is handling this chat; the bot is quiet" : "The bot is answering"}
+                  {c.handle} ·{" "}
+                  {c.channel !== "whatsapp"
+                    ? "Answered by your team (the bot works on WhatsApp only)"
+                    : c.mode === "human"
+                      ? "A person is handling this chat; the bot is quiet"
+                      : "The bot is answering"}
                 </p>
               </div>
-              <button
-                disabled={pending}
-                onClick={() => startTransition(async () => (await setMode(c.id, c.mode === "human" ? "bot" : "human"), await refresh()))}
-                className="rounded-md border border-neutral-300 px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50 dark:border-neutral-700"
-              >
-                {c.mode === "human" ? "🤖 Hand back to bot" : "🙋 Take over"}
-              </button>
+              {c.channel === "whatsapp" && (
+                <button
+                  disabled={pending}
+                  onClick={() => startTransition(async () => (await setMode(c.id, c.mode === "human" ? "bot" : "human"), await refresh()))}
+                  className="rounded-md border border-neutral-300 px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50 dark:border-neutral-700"
+                >
+                  {c.mode === "human" ? "🤖 Hand back to bot" : "🙋 Take over"}
+                </button>
+              )}
             </div>
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-[#efeae2] p-4 dark:bg-neutral-950">
               {thread!.messages.map((m) =>
@@ -118,7 +148,9 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
                 ) : (
                   <div key={m.id} className="flex flex-col items-end">
                     <BotMessage m={m} disabled outgoing />
-                    <span className="mt-0.5 text-[10px] text-neutral-500">{m.sentBy ? `${m.sentBy}` : "bot"} · {when(m.at)}</span>
+                    <span className="mt-0.5 text-[10px] text-neutral-500">
+                      {m.sentBy ? `${m.sentBy}` : "bot"} · {when(m.at)}
+                    </span>
                   </div>
                 ),
               )}
@@ -130,7 +162,13 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
                 <input
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder={c.mode === "bot" ? "Reply (this takes the chat over from the bot)" : "Reply"}
+                  placeholder={
+                    c.channel !== "whatsapp"
+                      ? `Reply on ${c.channel === "instagram" ? "Instagram" : "Messenger"}`
+                      : c.mode === "bot"
+                        ? "Reply (this takes the chat over from the bot)"
+                        : "Reply"
+                  }
                   className="flex-1 rounded-full border border-neutral-300 bg-white px-4 py-2 text-sm outline-none focus:border-emerald-600 dark:border-neutral-700 dark:bg-neutral-950"
                 />
                 <button disabled={pending || !text.trim()} className="rounded-full bg-emerald-700 px-4 text-sm font-medium text-white disabled:opacity-50">
@@ -138,9 +176,7 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
                 </button>
               </form>
             ) : (
-              <p className="border-t border-neutral-200 px-4 py-3 text-sm text-neutral-500 dark:border-neutral-800">
-                ⏰ More than 24 hours since this customer last wrote. WhatsApp only allows approved templates now; you can reply as soon as they message again.
-              </p>
+              <p className="border-t border-neutral-200 px-4 py-3 text-sm text-neutral-500 dark:border-neutral-800">⏰ {thread!.closedReason}</p>
             )}
           </>
         )}
@@ -151,7 +187,7 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
         {c && thread?.customer && (
           <>
             <p className="font-medium">{c.name}</p>
-            <p className="text-neutral-500">+{c.waId}</p>
+            <p className="text-neutral-500">{c.handle}</p>
             <p className="mt-4 text-xs uppercase text-neutral-500">Owes</p>
             <p className="text-lg font-semibold">{formatPula(Math.max(thread.customer.balance, 0))}</p>
             <p className="mt-4 text-xs uppercase text-neutral-500">Open orders</p>

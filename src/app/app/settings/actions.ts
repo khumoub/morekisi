@@ -177,3 +177,52 @@ export async function disconnectWhatsApp(): Promise<ActionResult> {
   revalidatePath("/app", "layout");
   return { success: "WhatsApp disconnected. Messages to the number will no longer be answered." };
 }
+
+// ───────────────────────── Facebook Messenger & Instagram ─────────────────────────
+export async function connectSocial(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const { current } = await requireRole("owner");
+  const pageId = str(form, "page_id");
+  const pageName = str(form, "page_name");
+  const instagramId = str(form, "instagram_id");
+  const instagramName = str(form, "instagram_name").replace(/^@/, "");
+  const token = str(form, "access_token");
+  if (!/^\d{5,30}$/.test(pageId)) return { error: "Page ID is the number under your Page's About → Page transparency (or in Meta Business Suite)." };
+  if (instagramId && !/^\d{5,30}$/.test(instagramId)) return { error: "Instagram account ID should be digits only." };
+
+  const db = await userClient();
+  const { error } = await db.rpc("connect_social_account", {
+    p_business: current.businessId,
+    p_platform: "messenger",
+    p_external_id: pageId,
+    p_page_id: pageId,
+    p_name: pageName,
+    p_token: token || null,
+  });
+  if (error) return { error: error.message.includes("token is needed") ? "Paste the Page access token." : error.message };
+  if (instagramId) {
+    const { error: igErr } = await db.rpc("connect_social_account", {
+      p_business: current.businessId,
+      p_platform: "instagram",
+      p_external_id: instagramId,
+      p_page_id: pageId,
+      p_name: instagramName ? `@${instagramName}` : "",
+      p_token: token || null,
+    });
+    if (igErr) return { error: igErr.message.includes("token is needed") ? "Paste the Page access token." : igErr.message };
+  } else {
+    await db.rpc("disconnect_social_account", { p_business: current.businessId, p_platform: "instagram" });
+  }
+  revalidatePath("/app/settings/social");
+  return { success: `Connected. Send a message to your Page${instagramId ? " and Instagram account" : ""} to test it; it will show in the Inbox.` };
+}
+
+export async function disconnectSocial(): Promise<ActionResult> {
+  const { current } = await requireRole("owner");
+  const db = await userClient();
+  for (const platform of ["messenger", "instagram"]) {
+    const { error } = await db.rpc("disconnect_social_account", { p_business: current.businessId, p_platform: platform });
+    if (error) return { error: error.message };
+  }
+  revalidatePath("/app/settings/social");
+  return { success: "Facebook and Instagram disconnected. Earlier chats stay in the Inbox." };
+}

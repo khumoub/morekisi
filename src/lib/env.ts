@@ -12,6 +12,11 @@ const serverEnvSchema = z.object({
   WHATSAPP_LOGIN_TEMPLATE: z.string().default("morekisi_login_code"),
   WHATSAPP_LOGIN_TEMPLATE_LANG: z.string().default("en"),
   SUPABASE_SEND_SMS_HOOK_SECRET: z.string().optional(),
+  // Facebook Messenger / Instagram (/api/meta). Default to the WhatsApp values when it's the same Meta app.
+  META_APP_SECRET: z.string().optional(),
+  META_VERIFY_TOKEN: z.string().optional(),
+  // "true" once Meta approved the Human Agent feature: people can reply up to 7 days after the customer's last message
+  META_HUMAN_AGENT: z.string().optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;

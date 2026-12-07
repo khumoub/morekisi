@@ -11,7 +11,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     <>
       <PageHeader
         title="Inbox"
-        description="Your customers' WhatsApp chats. Reply here to take a chat over from the bot; hand it back when you're done."
+        description="Your customers' WhatsApp, Facebook Messenger and Instagram chats in one place. On WhatsApp, replying takes a chat over from the bot; hand it back when you're done."
       />
       <Inbox initial={conversations} initialId={c ?? null} />
     </>
