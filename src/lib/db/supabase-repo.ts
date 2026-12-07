@@ -1,4 +1,6 @@
 import "server-only";
+import { accessFor, aiAllowed, type SubscriptionStatus } from "@/lib/billing/access";
+import { usageMonth } from "@/lib/billing/usage";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { contentText, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
@@ -109,17 +111,52 @@ export function supabaseRepo(db: SupabaseClient): Repo {
     async findAccount(phoneNumberId) {
       const { data, error } = await db
         .from("wa_accounts")
-        .select("phone_number_id, token_secret_id, businesses(id, name, welcome_message)")
+        .select(
+          "phone_number_id, token_secret_id, businesses(id, name, welcome_message, plan, status, trial_ends_at, paid_until, plans(ai_calls))",
+        )
         .eq("phone_number_id", phoneNumberId)
         .eq("active", true)
         .maybeSingle();
       if (error) fail("findAccount", error);
       if (!data) return null;
-      const b = data.businesses as unknown as { id: string; name: string; welcome_message: string | null };
+      const b = data.businesses as unknown as {
+        id: string;
+        name: string;
+        welcome_message: string | null;
+        plan: string;
+        status: SubscriptionStatus;
+        trial_ends_at: string;
+        paid_until: string | null;
+        plans: { ai_calls: number | null } | null;
+      };
+      const access = accessFor({ plan: b.plan, status: b.status, trialEndsAt: b.trial_ends_at, paidUntil: b.paid_until });
+      const aiLimit = b.plans?.ai_calls ?? null;
+      let used = 0;
+      if (aiLimit !== null) {
+        const { data: u, error: uErr } = await db
+          .from("usage_monthly")
+          .select("ai_calls")
+          .eq("business_id", b.id)
+          .eq("month", usageMonth())
+          .maybeSingle();
+        if (uErr) fail("findAccount usage", uErr);
+        used = u?.ai_calls ?? 0;
+      }
       return {
-        business: { id: b.id, name: b.name, welcomeMessage: b.welcome_message },
+        business: {
+          id: b.id,
+          name: b.name,
+          welcomeMessage: b.welcome_message,
+          paused: access.blocked,
+          aiAllowed: aiAllowed(used, aiLimit),
+        },
         account: { phoneNumberId: data.phone_number_id, tokenSecretId: data.token_secret_id },
       };
+    },
+
+    async recordAiUsage(businessId) {
+      const { error } = await db.rpc("bump_usage", { p_business: businessId, p_kind: "ai_calls", p_n: 1 });
+      if (error) fail("recordAiUsage", error);
     },
 
     async logInbound(businessId, msg: InboundMessage, party: Party | null, conversationId?: string) {

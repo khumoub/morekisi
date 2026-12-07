@@ -6,7 +6,7 @@ Morekisi turns a shop's WhatsApp number into its **online shop**, its **customer
 
 The first market is hardware shops and small wholesalers in Botswana. See [`SPEC.md`](SPEC.md) for the full product specification and build plan.
 
-## Status: Phases 1, 2 and 3 complete
+## Status: Phases 1, 2 and 3 complete, multi-tenant SaaS
 
 | Done | |
 |---|---|
@@ -51,6 +51,17 @@ The first market is hardware shops and small wholesalers in Botswana. See [`SPEC
 | ✅ **Loyalty points** (opt-in, Shop settings): earned on money customers actually pay (paid sales, account and lay-bye payments, online payments; taken back if a sale is voided); "Kabelo redeems 200 points" turns them into account credit and tells the customer; points in balances and the customer's "my account" | `0018_loyalty.sql` |
 | ✅ **Branches and stock transfers**: every shop has a main branch; staff are assigned a branch and their sales, stock received and counts are recorded there; "send 20 cement to Tlokweng" on WhatsApp (staff transfers need approval) or the Transfers page; stock answers and the transfers page show stock per branch; counts are per branch | `0019_branches.sql`, `src/app/app/settings/branches`, `src/app/app/products/transfers` |
 | ✅ **Phase 3 complete.** Next: Phase 4 (network features: financing, supplier network, marketplace, benchmarks) needs partners and real shops' data first | |
+| ✅ **Multi-tenant SaaS**: any business signs up from the home page ("Start your 14-day free trial") and gets its own private account, data (database row-level security, tested across tenants) and WhatsApp number; an owner can run several businesses (switcher, "+ New business") | `0020_saas.sql`, `supabase/tests/test_saas.sql` |
+| ✅ **Plans and limits** (Starter / Growth / Pro, prices in the `plans` table): people, branches and products are capped by the plan in the database; monthly AI allowance (after it the bot keeps working with simple commands); WhatsApp messages and AI use metered per shop per month | `0020_saas.sql`, `src/lib/billing` |
+| ✅ **Billing page** for owners (`/billing`): plan, status, usage meters, choose/switch plan (downgrades refused if over the limits), how to pay, "I've paid" with reference, history. Trial/renewal banner in the dashboard | `src/app/billing` |
+| ✅ **Paused shops**: when the trial ends, a subscription is 7 days overdue, or a shop is suspended, the dashboard shows only the billing page and the bot stops answering (customers' messages are kept; staff are told why; the owner gets the renewal link). Data is never deleted | `src/lib/billing/access.ts`, `src/lib/engine/handle.ts` |
+| ✅ **Platform admin** (`/admin`, phones in `PLATFORM_ADMIN_PHONES`): all shops with owner, plan, status, WhatsApp, usage; monthly revenue; payments to confirm; per shop: record payment (extends by months), change plan, extend trial, suspend / reactivate / cancel, full history | `src/app/admin` |
+
+### SaaS: what still needs your decisions
+
+- **Card / mobile-money checkout for subscriptions.** Today owners pay by bank transfer or Orange Money and an admin records it at `/admin` (the details shown are `MOREKISI_BILLING_DETAILS`). An automatic gateway (e.g. DPO Pay, Orange Money API) can call `record_subscription_payment` from its webhook, like the payment links do.
+- **Self-serve WhatsApp numbers.** Each shop still pastes its Meta number details on Settings → WhatsApp. One-click connection needs Morekisi to become a Meta *Tech Provider* and use Embedded Signup.
+- **Prices and limits** are placeholders: change them in the `plans` table.
 
 ## Run it locally with Docker (recommended)
 
@@ -68,7 +79,7 @@ The first start takes a few minutes (it downloads images and installs packages).
 |---|---|---|
 | 71 234 567 | Neo Molefe, owner of *Demo Hardware* | 123456 |
 | 71 234 568 | Kago Sello, staff | 123456 |
-| 71 234 569 | not in any shop (try creating your own) | 123456 |
+| 71 234 569 | not in any shop (try "Start your free trial" on the home page); also the local **platform admin**: open `/admin` | 123456 |
 
 What runs: a minimal Supabase (Postgres, sign-in, database API) behind one gateway at `http://localhost:8000`, a one-off job that applies `supabase/migrations` and loads the demo shop (`supabase/seed.sql`), and the app with live reload: edit a file and the page updates.
 

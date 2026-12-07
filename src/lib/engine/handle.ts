@@ -12,6 +12,7 @@ export type HandleOutcome =
   | "unknown_number" // message to a number no shop has connected
   | "duplicate" // Meta retry of a message we already processed
   | "human_mode" // a person is handling this conversation; bot stays quiet
+  | "paused" // the shop's subscription has ended; nothing is processed
   | "office"
   | "store";
 
@@ -50,8 +51,19 @@ export async function handleInbound(deps: EngineDeps, incoming: InboundMessage):
   if (!isNew) return "duplicate";
   await repo.updateConversation(conversation.id, { inbound: true });
 
-  // Voice notes become text first, so everything after works exactly as for a typed message
   const messenger = deps.messengerFor(account);
+  // A paused shop: customers' messages wait in the inbox; staff are told why the bot isn't answering.
+  if (business.paused) {
+    if (party.kind === "staff") {
+      const msg = { type: "text" as const, text: pausedNotice(business.name, party.user.role) };
+      const result = await messenger.send(message.from, msg);
+      await repo.logOutbound(business.id, conversation.id, message.from, msg, result.messageId);
+    }
+    return "paused";
+  }
+
+
+  // Voice notes become text first, so everything after works exactly as for a typed message
   let heard: string | null = null;
   if (message.content.kind === "audio" && deps.stt && messenger.downloadMedia) {
     try {
@@ -78,7 +90,7 @@ export async function handleInbound(deps: EngineDeps, incoming: InboundMessage):
     conversation,
     party,
     message,
-    ai: deps.ai,
+    ai: meteredAi(deps, business),
     now: deps.now?.() ?? new Date(),
     reply: async (msg) => {
       const result = await messenger.send(message.from, msg);
@@ -113,4 +125,32 @@ export async function handleInbound(deps: EngineDeps, incoming: InboundMessage):
   }
   await handleOffice(ctx);
   return "office";
+}
+
+function pausedNotice(shop: string, role: string): string {
+  const url = `${(process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "")}/billing`;
+  return role === "owner"
+    ? `⏸️ Morekisi is paused for *${shop}*: the free trial or subscription has ended. Your data is safe.\n\nRenew here to switch everything back on: ${url}`
+    : `⏸️ Morekisi is paused for *${shop}*. Please ask the owner to renew the subscription.`;
+}
+
+/** The shop's AI, counted against its monthly allowance — or none once the allowance is used up. */
+function meteredAi(deps: EngineDeps, business: { id: string; aiAllowed?: boolean }): LlmProvider | null {
+  const ai = deps.ai;
+  if (!ai || business.aiAllowed === false) return null;
+  const record = deps.repo.recordAiUsage;
+  if (!record) return ai;
+  const count = () => record.call(deps.repo, business.id).catch((err) => console.error("ai usage not recorded", err));
+  return {
+    name: ai.name,
+    readsImages: ai.readsImages,
+    json: async (req) => {
+      await count();
+      return ai.json(req);
+    },
+    text: async (req) => {
+      await count();
+      return ai.text(req);
+    },
+  };
 }

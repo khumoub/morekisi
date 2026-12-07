@@ -139,6 +139,8 @@ services:
       MOREKISI_SIMULATOR: "true" # dashboard → Chat simulator (local only)
       PAYMENT_GATEWAY: test # pretend online payments at /pay/<ref> (local only; no real money)
       APP_URL: http://localhost:3000
+      PLATFORM_ADMIN_PHONES: "+26771234569" # log in with this number (code 123456) and open /admin
+      MOREKISI_BILLING_DETAILS: "Local test only: no real payments.\\nRecord payments yourself at /admin."
     command:
       - sh
       - -c

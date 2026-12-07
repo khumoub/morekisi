@@ -10,6 +10,10 @@ export interface Business {
   id: string;
   name: string;
   welcomeMessage: string | null;
+  /** The shop's trial or subscription has ended, or it was suspended: the bot stays quiet. */
+  paused?: boolean;
+  /** False once the shop has used its monthly AI allowance (the bot falls back to simple commands). */
+  aiAllowed?: boolean;
 }
 
 export interface WaAccount {
@@ -197,6 +201,8 @@ export interface StockLevel {
 
 /** Everything the engine needs from the database. Implemented with Supabase in `supabase-repo.ts`. */
 export interface Repo {
+  /** Counts one AI request against the shop's monthly allowance. */
+  recordAiUsage?(businessId: string): Promise<void>;
   findAccount(phoneNumberId: string): Promise<{ business: Business; account: WaAccount } | null>;
   /** Stores the inbound message. Returns false if this message id was already processed (Meta retries). */
   logInbound(businessId: string, msg: InboundMessage, party: Party | null, conversationId?: string): Promise<boolean>;

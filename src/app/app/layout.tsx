@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { simulatorEnabled } from "@/lib/simulator";
+import { accessNotice } from "@/lib/billing/access";
 import { signOut, switchBusiness } from "./actions";
 
 const nav = [
@@ -21,6 +22,7 @@ const nav = [
   { href: "/app/settings/staff", label: "Staff", minRole: "owner" },
   { href: "/app/settings/branches", label: "Branches", minRole: "owner" },
   { href: "/app/settings/whatsapp", label: "WhatsApp", minRole: "owner" },
+  { href: "/billing", label: "Plan & billing", minRole: "owner" },
 ] as const;
 
 const simulatorLink = { href: "/app/simulator", label: "💬 Chat simulator", minRole: "staff" } as const;
@@ -28,6 +30,7 @@ const simulatorLink = { href: "/app/simulator", label: "💬 Chat simulator", mi
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
   const session = await getSession();
   const { current, memberships } = session;
+  const notice = accessNotice(current.access);
 
   return (
     <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950">
@@ -60,6 +63,11 @@ export default async function DashboardLayout({ children }: { children: ReactNod
             <span className="text-neutral-500">
               {current.name} · {current.role}
             </span>
+            {hasRole(current.role, "owner") && (
+              <Link href="/onboarding?another=1" className="text-neutral-500 underline">
+                + New business
+              </Link>
+            )}
             <form action={signOut}>
               <button className="text-neutral-500 underline">Sign out</button>
             </form>
@@ -79,6 +87,22 @@ export default async function DashboardLayout({ children }: { children: ReactNod
             ))}
         </nav>
       </header>
+      {notice && (
+        <div
+          className={`border-b px-4 py-2 text-center text-sm ${
+            current.access.state === "grace"
+              ? "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+              : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
+          }`}
+        >
+          {notice}{" "}
+          {hasRole(current.role, "owner") && (
+            <Link href="/billing" className="font-medium underline">
+              {current.plan === "trial" ? "Choose a plan" : "Plan & billing"}
+            </Link>
+          )}
+        </div>
+      )}
       <main className="mx-auto max-w-6xl px-4 py-8">{children}</main>
     </div>
   );

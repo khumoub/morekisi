@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { userClient } from "@/lib/db/user";
 import type { Role } from "@/lib/engine/types";
 import { hasRole } from "./roles";
+import { accessFor, type Access, type SubscriptionStatus } from "@/lib/billing/access";
 
 export const BUSINESS_COOKIE = "mk_business";
 
@@ -14,6 +15,8 @@ export interface Membership {
   userId: string; // business_users.id
   name: string;
   role: Role;
+  plan: string;
+  access: Access;
 }
 
 export interface Session {
@@ -25,8 +28,11 @@ export interface Session {
 
 export { hasRole } from "./roles";
 
-/** The signed-in user and their shops. Redirects to /login or /onboarding when needed. Cached per request. */
-export const getSession = cache(async (): Promise<Session> => {
+/**
+ * The signed-in user and their shops, even when the current shop is paused (for the billing page).
+ * Redirects to /login or /onboarding when needed. Cached per request.
+ */
+export const loadSession = cache(async (): Promise<Session> => {
   const db = await userClient();
   const {
     data: { user },
@@ -35,23 +41,41 @@ export const getSession = cache(async (): Promise<Session> => {
 
   const { data, error } = await db
     .from("business_users")
-    .select("id, name, role, business_id, businesses(name)")
+    .select("id, name, role, business_id, businesses(name, plan, status, trial_ends_at, paid_until)")
     .eq("auth_user_id", user.id)
     .eq("active", true);
   if (error) throw new Error(error.message);
 
-  const memberships: Membership[] = (data ?? []).map((m) => ({
-    businessId: m.business_id,
-    businessName: (m.businesses as unknown as { name: string }).name,
-    userId: m.id,
-    name: m.name,
-    role: m.role as Role,
-  }));
+  const memberships: Membership[] = (data ?? []).map((m) => {
+    const b = m.businesses as unknown as {
+      name: string;
+      plan: string;
+      status: SubscriptionStatus;
+      trial_ends_at: string;
+      paid_until: string | null;
+    };
+    return {
+      businessId: m.business_id,
+      businessName: b.name,
+      userId: m.id,
+      name: m.name,
+      role: m.role as Role,
+      plan: b.plan,
+      access: accessFor({ plan: b.plan, status: b.status, trialEndsAt: b.trial_ends_at, paidUntil: b.paid_until }),
+    };
+  });
   if (memberships.length === 0) redirect("/onboarding");
 
   const chosen = (await cookies()).get(BUSINESS_COOKIE)?.value;
   const current = memberships.find((m) => m.businessId === chosen) ?? memberships[0];
   return { authUserId: user.id, phone: user.phone ?? null, memberships, current };
+});
+
+/** The session for the dashboard: a paused shop (trial over, unpaid, suspended) only gets the billing page. */
+export const getSession = cache(async (): Promise<Session> => {
+  const session = await loadSession();
+  if (session.current.access.blocked) redirect("/billing");
+  return session;
 });
 
 /** For pages and actions that need a minimum role in the current shop. */

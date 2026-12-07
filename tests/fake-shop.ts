@@ -68,7 +68,7 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string> } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -88,6 +88,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   // Branches: one (main) by default; tests can add more. Stock per branch for tracked products.
   const branches = opts.branches ?? [{ id: "br1", name: "Main shop", isMain: true }];
   const staffBranches: Record<string, string> = opts.staffBranches ?? {};
+  const usage = { aiCalls: 0 };
   const branchQty = new Map<string, number>(); // `${branchId}:${productId}`, defaults to all stock at the main branch
   const qtyAt = (branchId: string, productId: string) =>
     branchQty.get(`${branchId}:${productId}`) ?? (branchId === branches[0].id ? products.find((p) => p.id === productId)!.onHand : 0);
@@ -124,9 +125,15 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const words = (q: string) => q.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 1);
   const repo: Repo = {
+    async recordAiUsage() {
+      usage.aiCalls += 1;
+    },
     async findAccount(id) {
       return id === "SHOP_NUMBER"
-        ? { business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null }, account: { phoneNumberId: id, tokenSecretId: null } }
+        ? {
+            business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed },
+            account: { phoneNumberId: id, tokenSecretId: null },
+          }
         : null;
     },
     async logInbound(_b, msg) {
@@ -630,5 +637,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, advance };
 }
