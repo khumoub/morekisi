@@ -13,6 +13,8 @@ import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { FakeAI } from "../fake-shop";
 import { parseSocialWebhook } from "@/lib/social/meta";
 import { recordSocialEvents } from "@/lib/social/receive";
+import { confirmOrangePayment, startOrangePayment } from "@/lib/payments/orange-money-service";
+import type { FetchLike } from "@/lib/payments/orange-money";
 
 const env = Object.fromEntries(
   readFileSync("docker/local.env", "utf8")
@@ -380,5 +382,50 @@ describe("Facebook and Instagram messages on the real database", () => {
       ["messenger", "human", 1, "Boitumelo Dube"],
     ]);
     expect(convs!.every((c) => (c.customers as unknown as { wa_id: string | null }).wa_id === null)).toBe(true);
+  });
+});
+
+describe("Orange Money on the real database", () => {
+  it("a subscription paid with Orange Money counts only after Orange confirms it, and only once", async () => {
+    const { data: seed } = await db.from("products").select("business_id").eq("sku", "NAIL75").single();
+    const biz = seed!.business_id;
+    const { data: before } = await db.from("businesses").select("plan, status, paid_until, trial_ends_at").eq("id", biz).single();
+    Object.assign(process.env, { ORANGE_MONEY_CLIENT_ID: "cid", ORANGE_MONEY_CLIENT_SECRET: "sec", ORANGE_MONEY_MERCHANT_KEY: "mk", ORANGE_MONEY_API: "https://orange.test" });
+    let status = "PENDING";
+    const fake: FetchLike = async (url) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.endsWith("/token")
+          ? { access_token: "AT", expires_in: 3600 }
+          : url.endsWith("/webpayment")
+            ? { pay_token: `PT${run}`, payment_url: "https://orange.test/pay", notif_token: `NT${run}` }
+            : { status, txnid: `MP${run}` },
+    });
+    try {
+      await db.from("businesses").update({ plan: "starter" }).eq("id", biz);
+      const cfg = { apiBase: "https://orange.test", country: "dev", currency: "OUV", clientId: "cid", clientSecret: "sec", merchantKey: "mk" };
+      const { ref, url } = await startOrangePayment(db, cfg, { businessId: biz, kind: "subscription", customerId: null, targetId: null, amount: 19900, months: 1, description: "Starter plan, 1 month", reference: "Morekisi" }, fake);
+      expect(url).toBe("https://orange.test/pay");
+
+      // a forged notification (unknown token) is ignored
+      expect(await confirmOrangePayment(db, { notifToken: "made-up" }, fake)).toEqual({ state: "unknown", ref: null });
+      // Orange hasn't finished yet
+      expect((await confirmOrangePayment(db, { notifToken: `NT${run}` }, fake)).state).toBe("pending");
+      status = "SUCCESS";
+      const ok = await confirmOrangePayment(db, { notifToken: `NT${run}` }, fake);
+      expect(ok).toMatchObject({ state: "paid", ref, txnid: `MP${run}`, already: false });
+      await db.rpc("apply_online_payment", { p_ref: ref, p_method: "orange_money", p_provider_ref: `MP${run}` });
+      expect(await confirmOrangePayment(db, { ref }, fake)).toMatchObject({ state: "paid", already: true });
+
+      const { data: after } = await db.from("businesses").select("status, paid_until").eq("id", biz).single();
+      expect(after!.status).toBe("active");
+      expect(new Date(after!.paid_until).getTime()).toBeGreaterThan(Date.now() + 27 * 86_400_000);
+      const { data: ev } = await db.from("billing_events").select("amount, detail").eq("business_id", biz).eq("kind", "payment").like("detail", `${ref}%`);
+      expect(ev).toEqual([{ amount: 19900, detail: `${ref} / MP${run}` }]);
+    } finally {
+      // put the demo shop back as it was for the other tests
+      await db.from("businesses").update({ plan: before!.plan, status: before!.status, paid_until: before!.paid_until, trial_ends_at: before!.trial_ends_at }).eq("id", biz);
+    }
   });
 });

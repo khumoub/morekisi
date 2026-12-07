@@ -226,3 +226,34 @@ export async function disconnectSocial(): Promise<ActionResult> {
   revalidatePath("/app/settings/social");
   return { success: "Facebook and Instagram disconnected. Earlier chats stay in the Inbox." };
 }
+
+// ───────────────────────── Orange Money (customers pay the shop) ─────────────────────────
+export async function connectOrangeMoney(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const { current } = await requireRole("owner");
+  const label = str(form, "label");
+  const clientId = str(form, "client_id");
+  const clientSecret = str(form, "client_secret");
+  const merchantKey = str(form, "merchant_key");
+  const any = clientId || clientSecret || merchantKey;
+  if (any && !(clientId && clientSecret && merchantKey)) return { error: "Fill in all three: client ID, client secret and merchant key (or none, to keep the saved ones)." };
+  if (any && [clientId, clientSecret, merchantKey].some((v) => v.length > 300 || /\s/.test(v))) return { error: "Those details don't look right: copy them again from Orange." };
+  const db = await userClient();
+  const { error } = await db.rpc("connect_payment_account", {
+    p_business: current.businessId,
+    p_provider: "orange_money",
+    p_label: label,
+    p_secret: any ? JSON.stringify({ client_id: clientId, client_secret: clientSecret, merchant_key: merchantKey }) : null,
+  });
+  if (error) return { error: error.message.includes("details are needed") ? "Enter the client ID, client secret and merchant key from Orange." : error.message };
+  revalidatePath("/app/settings/payments");
+  return { success: "Orange Money connected. “Pay now” links in WhatsApp messages now go to your Orange Money account." };
+}
+
+export async function disconnectOrangeMoney(): Promise<ActionResult> {
+  const { current } = await requireRole("owner");
+  const db = await userClient();
+  const { error } = await db.rpc("disconnect_payment_account", { p_business: current.businessId, p_provider: "orange_money" });
+  if (error) return { error: error.message };
+  revalidatePath("/app/settings/payments");
+  return { success: "Orange Money disconnected. Messages no longer include a “Pay now” link." };
+}

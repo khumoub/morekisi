@@ -15,10 +15,20 @@ export async function applyOnlinePayment(ref: string, method: string, providerRe
     console.error("apply_online_payment failed", ref, error);
     return { ok: false };
   }
-  const req = r as { business_id: string; customer_id: string; amount: number; description: string; kind: string };
+  const req = r as { business_id: string; customer_id: string | null; amount: number; description: string; kind: string; months: number | null };
+  if (req.kind === "subscription") {
+    const { data: b } = await db.from("businesses").select("name, paid_until").eq("id", req.business_id).single();
+    const contacts = await businessContacts(req.business_id).catch(() => null);
+    const owners = contacts ? await contacts.repo.staffToAlert(req.business_id, ["owner"]) : [];
+    const until = b?.paid_until ? new Date(b.paid_until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Gaborone" }) : "";
+    for (const o of owners) {
+      await contacts!.sendTo(o.waId, { type: "text", text: `✅ Thank you! Morekisi received *${formatPula(Number(req.amount))}* for ${b?.name}. Your subscription is paid until ${until}.` });
+    }
+    return { ok: true };
+  }
   const [{ data: shop }, { data: customer }] = await Promise.all([
     db.from("businesses").select("name").eq("id", req.business_id).single(),
-    db.from("customers").select("name, wa_id").eq("id", req.customer_id).single(),
+    db.from("customers").select("name, wa_id").eq("id", req.customer_id!).single(),
   ]);
   const contacts = await businessContacts(req.business_id);
   if (customer?.wa_id) {

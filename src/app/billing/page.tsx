@@ -4,11 +4,12 @@ import { adminClient } from "@/lib/db/server";
 import { accessNotice, type Plan } from "@/lib/billing/access";
 import { billingDetails, getMetaPricing, getPlans, getUsage } from "@/lib/billing/data";
 import { allowanceState, estimateMetaCost, sentTotal } from "@/lib/billing/messages";
+import { orangeMoneySettings } from "@/lib/payments/orange-money";
 import { PlanCards } from "@/components/plan-cards";
 import { Badge, buttonClass, Card, Field, Input, Notice, PageHeader } from "@/components/ui";
 import { formatPula } from "@/lib/money";
 import { switchBusiness, signOut } from "@/app/app/actions";
-import { choosePlan, claimPayment } from "./actions";
+import { choosePlan, claimPayment, payWithOrangeMoney } from "./actions";
 
 export const metadata = { title: "Plan & billing · Morekisi" };
 
@@ -218,6 +219,19 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           />
         </section>
 
+        {isOwner && plan.code !== "trial" && orangeMoneySettings().platform && (
+          <Card>
+            <h2 className="font-semibold">Pay now with Orange Money</h2>
+            <p className="mt-1 text-sm text-neutral-500">Your subscription switches on as soon as Orange confirms the payment.</p>
+            <form action={payWithOrangeMoney} className="mt-3 flex flex-wrap gap-2">
+              {[1, 3, 6, 12].map((m) => (
+                <button key={m} name="months" value={m} className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600">
+                  {m} month{m === 1 ? "" : "s"} · {formatPula(plan.priceThebe * m)}
+                </button>
+              ))}
+            </form>
+          </Card>
+        )}
         {isOwner && plan.code !== "trial" && (
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>

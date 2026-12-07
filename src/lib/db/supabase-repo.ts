@@ -7,6 +7,7 @@ import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { Conversation, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 import { getGateway } from "@/lib/payments/gateway";
+import { orangeConfigFor, startOrangePayment } from "@/lib/payments/orange-money-service";
 
 const UNIQUE_VIOLATION = "23505";
 
@@ -843,8 +844,26 @@ export function supabaseRepo(db: SupabaseClient): Repo {
     },
 
     async createPaymentLink({ businessId, customerId, kind, targetId, amount, description }) {
+      if (amount <= 0) return null;
+      // A shop with its own Orange Money account: customers pay the shop directly
+      const orange = await orangeConfigFor(db, { businessId }).catch((err) => (console.error("orange money config", err), null));
+      if (orange) {
+        let q = db.from("payment_requests").select("url").eq("business_id", businessId).eq("customer_id", customerId).eq("kind", kind).eq("amount", amount).eq("status", "pending").eq("provider", "orange_money");
+        q = targetId ? q.eq("target_id", targetId) : q.is("target_id", null);
+        // Orange's checkout links expire, so only reuse a recent one
+        const { data: recent } = await q.gte("created_at", new Date(Date.now() - 30 * 60_000).toISOString()).limit(1).maybeSingle();
+        if (recent?.url) return recent.url;
+        const { data: shop } = await db.from("businesses").select("name").eq("id", businessId).single();
+        try {
+          const { url } = await startOrangePayment(db, orange, { businessId, kind, customerId, targetId, amount, description, reference: shop?.name ?? "Morekisi" });
+          return url;
+        } catch (err) {
+          console.error("orange money: couldn't start a payment", err);
+          return null; // the message goes out without a link; the customer can still pay by the details on the invoice
+        }
+      }
       const gateway = getGateway();
-      if (!gateway || amount <= 0) return null;
+      if (!gateway) return null;
       // Reuse an unpaid link for the same thing and amount instead of creating duplicates
       let q = db.from("payment_requests").select("url").eq("business_id", businessId).eq("customer_id", customerId).eq("kind", kind).eq("amount", amount).eq("status", "pending");
       q = targetId ? q.eq("target_id", targetId) : q.is("target_id", null);
