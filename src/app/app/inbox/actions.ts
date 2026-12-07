@@ -1,4 +1,5 @@
 "use server";
+import { displayWaId } from "@/lib/whatsapp/inbound";
 import { getSession } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { inServiceWindow } from "@/lib/engine/alerts";
@@ -61,7 +62,7 @@ export async function listConversations(filter: "all" | "waiting" = "all"): Prom
     id: c.id,
     waId: c.wa_id,
     customerId: c.customer_id,
-    name: (c.customers as unknown as { name: string } | null)?.name ?? `+${c.wa_id}`,
+    name: (c.customers as unknown as { name: string } | null)?.name ?? displayWaId(c.wa_id),
     mode: c.mode,
     unread: c.unread_count,
     updatedAt: c.updated_at,
@@ -95,7 +96,7 @@ export async function loadThread(conversationId: string): Promise<InboxThread | 
       id: c.id,
       waId: c.wa_id,
       customerId: c.customer_id,
-      name: (c.customers as unknown as { name: string } | null)?.name ?? `+${c.wa_id}`,
+      name: (c.customers as unknown as { name: string } | null)?.name ?? displayWaId(c.wa_id),
       mode: c.mode,
       unread: 0,
       updatedAt: c.updated_at,

@@ -2,6 +2,7 @@ import type { InboundMessage } from "@/lib/whatsapp/inbound";
 import type { LlmProvider } from "@/lib/ai/provider";
 import type { SpeechToText } from "@/lib/stt";
 import { toE164 } from "@/lib/phone";
+import { isPhoneWaId, type UserIdChange } from "@/lib/whatsapp/inbound";
 import { handleOffice } from "@/lib/office";
 import { handleStore } from "@/lib/store";
 import { handleDriver } from "@/lib/driver";
@@ -36,17 +37,20 @@ export async function handleInbound(deps: EngineDeps, incoming: InboundMessage):
   if (!found) return "unknown_number";
   const { business, account } = found;
 
-  const phone = toE164(`+${message.from}`);
-  const staff = phone ? await repo.findStaff(business.id, phone) : null;
+  // People with a WhatsApp username may hide their number: then only their user id arrives.
+  const senderPhone = message.phone !== undefined ? message.phone : isPhoneWaId(message.from) ? message.from : null;
+  const phone = senderPhone ? toE164(`+${senderPhone}`) : null;
+  const userId = message.userId ?? null;
+  const staff = await repo.findStaff(business.id, phone, userId);
 
-  const party: Party = staff
+  let party: Party = staff
     ? { kind: "staff", user: staff }
     : {
         kind: "customer",
-        customer: await repo.getOrCreateCustomer(business.id, message.from, message.profileName),
+        customer: await repo.getOrCreateCustomer(business.id, message.from, message.profileName, userId),
       };
 
-  const conversation = await repo.getOrCreateConversation(business.id, message.from, party);
+  let conversation = await repo.getOrCreateConversation(business.id, message.from, party, userId);
   const isNew = await repo.logInbound(business.id, message, party, conversation.id);
   if (!isNew) return "duplicate";
   await repo.updateConversation(conversation.id, { inbound: true });
@@ -62,6 +66,30 @@ export async function handleInbound(deps: EngineDeps, incoming: InboundMessage):
     return "paused";
   }
 
+
+  // "join 123456": a staff member whose WhatsApp hides their number links it with a code from the Staff page
+  const code = party.kind === "customer" ? joinCode(message) : null;
+  if (code) {
+    const tries = Number(conversation.state.joinFails ?? 0);
+    const user = userId && repo.linkStaffByCode && tries < MAX_JOIN_TRIES ? await repo.linkStaffByCode(business.id, code, userId) : null;
+    let text: string;
+    if (user) {
+      party = { kind: "staff", user };
+      conversation = await repo.getOrCreateConversation(business.id, message.from, party, userId);
+      await repo.updateConversation(conversation.id, { state: {} });
+      text = `✅ Linked! Hi ${user.name}, this WhatsApp account now works as your staff number for *${business.name}*. Type *help* to see what you can do.`;
+    } else {
+      await repo.updateConversation(conversation.id, { state: { ...conversation.state, joinFails: tries + 1 } });
+      text =
+        tries + 1 >= MAX_JOIN_TRIES
+          ? "That code didn't work. Too many tries: please ask the owner to add your number on the Staff page."
+          : "That code didn't work. Codes are used once and expire after 24 hours: ask the owner for a new one (Staff page → Link code).";
+    }
+    const msg = { type: "text" as const, text };
+    const result = await messenger.send(message.from, msg);
+    await repo.logOutbound(business.id, conversation.id, message.from, msg, result.messageId);
+    return "office";
+  }
 
   // Voice notes become text first, so everything after works exactly as for a typed message
   let heard: string | null = null;
@@ -153,4 +181,19 @@ function meteredAi(deps: EngineDeps, business: { id: string; aiAllowed?: boolean
       return ai.text(req);
     },
   };
+}
+
+const MAX_JOIN_TRIES = 5;
+
+/** "join 123456" (or "link 123456"): a staff member linking a hidden number. */
+function joinCode(message: InboundMessage): string | null {
+  if (message.content.kind !== "text") return null;
+  return /^\s*(?:join|link)\s*(\d{6})\s*$/i.exec(message.content.text)?.[1] ?? null;
+}
+
+/** WhatsApp re-issued someone's user id (they changed number): move the shop's records across. */
+export async function handleUserIdChange(repo: Repo, change: UserIdChange): Promise<void> {
+  const found = await repo.findAccount(change.phoneNumberId);
+  if (!found || !repo.changeWaUserId) return;
+  await repo.changeWaUserId(found.business.id, change.previousUserId, change.userId, change.phone);
 }

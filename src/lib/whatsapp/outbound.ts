@@ -69,7 +69,11 @@ export function fit(text: string, max: number): string {
 }
 
 export function buildPayload(to: string, msg: OutboundMessage): Record<string, unknown> {
-  const base = { messaging_product: "whatsapp", recipient_type: "individual", to };
+  // People who hide their number behind a WhatsApp username are addressed by their
+  // business-scoped user id, which goes in `recipient` instead of `to`.
+  const base = /^\d+$/.test(to)
+    ? { messaging_product: "whatsapp", recipient_type: "individual", to }
+    : { messaging_product: "whatsapp", recipient_type: "individual", recipient: to };
 
   switch (msg.type) {
     case "text":

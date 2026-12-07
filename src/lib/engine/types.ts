@@ -45,6 +45,8 @@ export interface ConversationState {
   pendingQty?: number;
   /** Checkout answers collected so far. */
   checkout?: CheckoutState;
+  /** Wrong "join <code>" attempts from this chat (capped, so codes can't be guessed). */
+  joinFails?: number;
 }
 
 export interface CheckoutState {
@@ -206,9 +208,18 @@ export interface Repo {
   findAccount(phoneNumberId: string): Promise<{ business: Business; account: WaAccount } | null>;
   /** Stores the inbound message. Returns false if this message id was already processed (Meta retries). */
   logInbound(businessId: string, msg: InboundMessage, party: Party | null, conversationId?: string): Promise<boolean>;
-  findStaff(businessId: string, phoneE164: string): Promise<StaffUser | null>;
-  getOrCreateCustomer(businessId: string, waId: string, profileName?: string): Promise<Customer>;
-  getOrCreateConversation(businessId: string, waId: string, party: Party): Promise<Conversation>;
+  /**
+   * Staff by registered phone, or by WhatsApp user id for people who hide their number behind a
+   * username. Matching by phone with a user id present remembers the id for next time.
+   */
+  findStaff(businessId: string, phoneE164: string | null, userId?: string | null): Promise<StaffUser | null>;
+  /** `waId` is the reply address (phone digits, or the user id when the number is hidden). */
+  getOrCreateCustomer(businessId: string, waId: string, profileName?: string, userId?: string | null): Promise<Customer>;
+  getOrCreateConversation(businessId: string, waId: string, party: Party, userId?: string | null): Promise<Conversation>;
+  /** "join 123456": links a staff member's hidden number using the code from the Staff page. */
+  linkStaffByCode?(businessId: string, code: string, userId: string): Promise<StaffUser | null>;
+  /** WhatsApp re-issued someone's user id (e.g. they changed number). */
+  changeWaUserId?(businessId: string, previousUserId: string, userId: string, phone: string | null): Promise<void>;
   updateConversation(
     conversationId: string,
     patch: { mode?: Conversation["mode"]; state?: ConversationState; inbound?: boolean },

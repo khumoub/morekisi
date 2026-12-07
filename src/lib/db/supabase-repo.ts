@@ -2,7 +2,7 @@ import "server-only";
 import { accessFor, aiAllowed, type SubscriptionStatus } from "@/lib/billing/access";
 import { usageMonth } from "@/lib/billing/usage";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { contentText, type InboundMessage } from "@/lib/whatsapp/inbound";
+import { contentText, displayWaId, isPhoneWaId, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { Conversation, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InvoiceData } from "@/lib/pdf/invoice";
@@ -179,37 +179,65 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       await db.from("wa_messages").update({ body: text }).eq("wa_message_id", waMessageId);
     },
 
-    async findStaff(businessId, phoneE164) {
-      const { data, error } = await db
-        .from("business_users")
-        .select("id, name, role")
-        .eq("business_id", businessId)
-        .eq("phone", phoneE164)
-        .eq("active", true)
-        .maybeSingle();
+    async findStaff(businessId, phoneE164, userId) {
+      const cols = "id, name, role, wa_user_id";
+      if (phoneE164) {
+        const { data, error } = await db.from("business_users").select(cols).eq("business_id", businessId).eq("phone", phoneE164).eq("active", true).maybeSingle();
+        if (error) fail("findStaff", error);
+        if (data) {
+          if (userId && data.wa_user_id !== userId) {
+            // remember their user id, so we still know them if they later hide their number
+            await db.from("business_users").update({ wa_user_id: userId }).eq("id", data.id).then(() => undefined, () => undefined);
+          }
+          return { id: data.id, name: data.name, role: data.role };
+        }
+      }
+      if (!userId) return null;
+      const { data, error } = await db.from("business_users").select(cols).eq("business_id", businessId).eq("wa_user_id", userId).eq("active", true).maybeSingle();
       if (error) fail("findStaff", error);
+      return data ? { id: data.id, name: data.name, role: data.role } : null;
+    },
+
+    async linkStaffByCode(businessId, code, userId) {
+      const { data: id, error } = await db.rpc("link_staff_by_code", { p_business: businessId, p_code: code, p_user_id: userId });
+      if (error) fail("linkStaffByCode", error);
+      if (!id) return null;
+      const { data } = await db.from("business_users").select("id, name, role").eq("id", id).single();
       return data;
     },
 
-    async getOrCreateCustomer(businessId, waId, profileName) {
-      const existing = await db
-        .from("customers")
-        .select("id, name")
-        .eq("business_id", businessId)
-        .eq("wa_id", waId)
-        .maybeSingle();
-      if (existing.error) fail("getOrCreateCustomer", existing.error);
-      if (existing.data) {
-        await db.from("customers").update({ last_seen_at: new Date().toISOString() }).eq("id", existing.data.id);
-        return existing.data;
+    async changeWaUserId(businessId, previousUserId, userId, phone) {
+      const { error } = await db.rpc("change_wa_user_id", { p_business: businessId, p_previous: previousUserId, p_current: userId, p_new_phone: phone });
+      if (error) fail("changeWaUserId", error);
+    },
+
+    async getOrCreateCustomer(businessId, waId, profileName, userId) {
+      const isPhone = isPhoneWaId(waId);
+      const find = async () => {
+        const byAddress = await db.from("customers").select("id, name, wa_id, wa_user_id").eq("business_id", businessId).eq("wa_id", waId).maybeSingle();
+        if (byAddress.error) fail("getOrCreateCustomer", byAddress.error);
+        if (byAddress.data || !userId) return byAddress.data;
+        const byUser = await db.from("customers").select("id, name, wa_id, wa_user_id").eq("business_id", businessId).eq("wa_user_id", userId).maybeSingle();
+        if (byUser.error) fail("getOrCreateCustomer", byUser.error);
+        return byUser.data;
+      };
+      const existing = await find();
+      if (existing) {
+        const patch: Record<string, unknown> = { last_seen_at: new Date().toISOString() };
+        if (userId && existing.wa_user_id !== userId) patch.wa_user_id = userId;
+        // they were only known by user id and now their number is visible: switch to the phone
+        if (isPhone && existing.wa_id !== waId && !isPhoneWaId(existing.wa_id)) Object.assign(patch, { wa_id: waId, phone: `+${waId}` });
+        await db.from("customers").update(patch).eq("id", existing.id).then(() => undefined, () => undefined);
+        return { id: existing.id, name: existing.name };
       }
       const created = await db
         .from("customers")
         .insert({
           business_id: businessId,
           wa_id: waId,
-          phone: `+${waId}`,
-          name: profileName?.trim() || `+${waId}`,
+          wa_user_id: userId ?? null,
+          phone: isPhone ? `+${waId}` : null,
+          name: profileName?.trim() || displayWaId(waId),
           source: "whatsapp",
           last_seen_at: new Date().toISOString(),
         })
@@ -217,35 +245,42 @@ export function supabaseRepo(db: SupabaseClient): Repo {
         .single();
       if (created.error?.code === UNIQUE_VIOLATION) {
         // Two messages from a new customer arrived at once; the other request created the row.
-        const again = await db
-          .from("customers")
-          .select("id, name")
-          .eq("business_id", businessId)
-          .eq("wa_id", waId)
-          .single();
-        if (again.error) fail("getOrCreateCustomer", again.error);
-        return again.data;
+        const again = await find();
+        if (again) return { id: again.id, name: again.name };
       }
       if (created.error) fail("getOrCreateCustomer", created.error);
-      return created.data;
+      return created.data!;
     },
 
-    async getOrCreateConversation(businessId, waId, party) {
-      const { data, error } = await db
-        .from("conversations")
-        .upsert(
-          {
-            business_id: businessId,
-            wa_id: waId,
-            customer_id: party.kind === "customer" ? party.customer.id : null,
-            user_id: party.kind === "staff" ? party.user.id : null,
-          },
-          { onConflict: "business_id,wa_id", ignoreDuplicates: false },
-        )
-        .select("id, mode, state")
-        .single();
-      if (error) fail("getOrCreateConversation", error);
-      return { id: data.id, mode: data.mode, state: (data.state ?? {}) as ConversationState } satisfies Conversation;
+    async getOrCreateConversation(businessId, waId, party, userId) {
+      const cols = "id, mode, state, wa_id, wa_user_id";
+      const find = async () => {
+        const byAddress = await db.from("conversations").select(cols).eq("business_id", businessId).eq("wa_id", waId).maybeSingle();
+        if (byAddress.error) fail("getOrCreateConversation", byAddress.error);
+        if (byAddress.data || !userId) return byAddress.data;
+        const byUser = await db.from("conversations").select(cols).eq("business_id", businessId).eq("wa_user_id", userId).maybeSingle();
+        if (byUser.error) fail("getOrCreateConversation", byUser.error);
+        return byUser.data;
+      };
+      const link = {
+        customer_id: party.kind === "customer" ? party.customer.id : null,
+        user_id: party.kind === "staff" ? party.user.id : null,
+      };
+      let row = await find();
+      if (row) {
+        const patch: Record<string, unknown> = { ...link };
+        if (userId && row.wa_user_id !== userId) patch.wa_user_id = userId;
+        if (isPhoneWaId(waId) && row.wa_id !== waId && !isPhoneWaId(row.wa_id)) patch.wa_id = waId;
+        const { error } = await db.from("conversations").update(patch).eq("id", row.id);
+        if (error) fail("getOrCreateConversation", error);
+      } else {
+        const created = await db.from("conversations").insert({ business_id: businessId, wa_id: waId, wa_user_id: userId ?? null, ...link }).select(cols).single();
+        if (created.error?.code === UNIQUE_VIOLATION) row = await find();
+        else if (created.error) fail("getOrCreateConversation", created.error);
+        else row = created.data;
+        if (!row) fail("getOrCreateConversation", { message: "conversation vanished" });
+      }
+      return { id: row!.id, mode: row!.mode, state: (row!.state ?? {}) as ConversationState } satisfies Conversation;
     },
 
     async updateConversation(conversationId, patch) {

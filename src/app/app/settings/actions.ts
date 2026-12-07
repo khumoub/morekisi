@@ -1,4 +1,7 @@
 "use server";
+import { randomInt } from "node:crypto";
+import { redirect } from "next/navigation";
+import { adminClient } from "@/lib/db/server";
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
@@ -119,6 +122,27 @@ export async function updateStaff(form: FormData): Promise<void> {
     await db.from("business_users").update({ role: action }).eq("id", id).eq("business_id", session.current.businessId);
   }
   revalidatePath("/app/settings/staff");
+}
+
+/**
+ * A one-time code for a person whose WhatsApp hides their number behind a username: they send
+ * "join 123456" to the shop's number and their WhatsApp account is linked to them. 24 hours, single use.
+ */
+export async function makeLinkCode(form: FormData): Promise<void> {
+  const session = await requireRole("owner");
+  const id = str(form, "id");
+  const db = adminClient();
+  const { data: person } = await db.from("business_users").select("id, name").eq("id", id).eq("business_id", session.current.businessId).eq("active", true).maybeSingle();
+  if (!person) redirect("/app/settings/staff");
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = String(randomInt(100000, 1000000));
+    const { error } = await db
+      .from("business_users")
+      .update({ link_code: code, link_code_expires_at: new Date(Date.now() + 86_400_000).toISOString() })
+      .eq("id", person!.id);
+    if (!error) redirect(`/app/settings/staff?code=${code}&for=${encodeURIComponent(person!.name)}`);
+  }
+  redirect("/app/settings/staff");
 }
 
 // ───────────────────────── WhatsApp ─────────────────────────

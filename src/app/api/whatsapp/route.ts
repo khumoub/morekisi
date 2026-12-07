@@ -2,7 +2,7 @@ import { after, type NextRequest } from "next/server";
 import { serverEnv } from "@/lib/env";
 import { adminClient } from "@/lib/db/server";
 import { supabaseRepo } from "@/lib/db/supabase-repo";
-import { handleInbound } from "@/lib/engine/handle";
+import { handleInbound, handleUserIdChange } from "@/lib/engine/handle";
 import { parseWebhook } from "@/lib/whatsapp/inbound";
 import { downloadMedia, markRead, sendMessage, uploadMedia, type SendConfig } from "@/lib/whatsapp/outbound";
 import { getSpeechToText } from "@/lib/stt";
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return new Response("Bad JSON", { status: 400 });
   }
-  const { messages, statuses } = parseWebhook(body);
+  const { messages, statuses, idChanges } = parseWebhook(body);
 
   after(async () => {
     const db = adminClient();
@@ -67,6 +67,14 @@ export async function POST(req: NextRequest) {
       },
       downloadMedia: async (mediaId) => downloadMedia(await configFor(account.phoneNumberId), mediaId),
     });
+
+    for (const change of idChanges) {
+      try {
+        await handleUserIdChange(repo, change);
+      } catch (err) {
+        console.error("whatsapp: failed to apply a user id change", err);
+      }
+    }
 
     for (const message of messages) {
       try {

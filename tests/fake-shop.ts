@@ -89,6 +89,9 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const branches = opts.branches ?? [{ id: "br1", name: "Main shop", isMain: true }];
   const staffBranches: Record<string, string> = opts.staffBranches ?? {};
   const usage = { aiCalls: 0 };
+  const staffUserIds = new Map<string, string>(); // WhatsApp user id → staff phone
+  const userAddress = new Map<string, string>(); // WhatsApp user id → the address we first knew them by
+  const linkCodes = new Map<string, string>(); // "join" code → staff phone
   const branchQty = new Map<string, number>(); // `${branchId}:${productId}`, defaults to all stock at the main branch
   const qtyAt = (branchId: string, productId: string) =>
     branchQty.get(`${branchId}:${productId}`) ?? (branchId === branches[0].id ? products.find((p) => p.id === productId)!.onHand : 0);
@@ -144,16 +147,41 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
     async setInboundText(id, text) {
       inboundTexts.set(id, text);
     },
-    async findStaff(_b, phone) {
-      return staff[phone] ?? null;
+    async findStaff(_b, phone, userId) {
+      if (phone && staff[phone]) {
+        if (userId) staffUserIds.set(userId, phone); // learned for when they hide their number
+        return staff[phone];
+      }
+      const known = userId ? staffUserIds.get(userId) : undefined;
+      return known ? staff[known] : null;
     },
-    async getOrCreateCustomer(_b, waId, name) {
-      if (!waCustomers.has(waId)) waCustomers.set(waId, { id: `wc-${waId}`, name: name ?? waId });
-      return waCustomers.get(waId)!;
+    async linkStaffByCode(_b, code, userId) {
+      const phone = linkCodes.get(code);
+      if (!phone) return null;
+      linkCodes.delete(code);
+      staffUserIds.set(userId, phone);
+      return staff[phone];
     },
-    async getOrCreateConversation(_b, waId) {
-      if (!conversations.has(waId)) conversations.set(waId, { id: `conv-${waId}`, mode: "bot", state: {} });
-      return structuredClone(conversations.get(waId)!);
+    async changeWaUserId(_b, previous, current) {
+      for (const map of [staffUserIds, userAddress]) {
+        const v = map.get(previous);
+        if (v !== undefined) {
+          map.delete(previous);
+          map.set(current, v);
+        }
+      }
+    },
+    async getOrCreateCustomer(_b, waId, name, userId) {
+      const key = waCustomers.has(waId) ? waId : (userId && userAddress.get(userId)) || waId;
+      if (userId && !userAddress.has(userId)) userAddress.set(userId, key);
+      if (!waCustomers.has(key)) waCustomers.set(key, { id: `wc-${key}`, name: name ?? waId });
+      return waCustomers.get(key)!;
+    },
+    async getOrCreateConversation(_b, waId, _party, userId) {
+      const key = conversations.has(waId) ? waId : (userId && userAddress.get(userId)) || waId;
+      if (userId && !userAddress.has(userId)) userAddress.set(userId, key);
+      if (!conversations.has(key)) conversations.set(key, { id: `conv-${key}`, mode: "bot", state: {} });
+      return structuredClone(conversations.get(key)!);
     },
     async updateConversation(id, patch) {
       const conv = [...conversations.values()].find((c) => c.id === id)!;
@@ -600,10 +628,13 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   };
 
   let n = 0;
-  const say = async (from: string, content: InboundContent | string) => {
+  /** `who`: as a WhatsApp-username user — `phone: null` hides the number, `userId` is their user id. */
+  const say = async (from: string, content: InboundContent | string, who: { phone?: string | null; userId?: string } = {}) => {
     const msg: InboundMessage = {
       phoneNumberId: "SHOP_NUMBER",
       from,
+      ...("phone" in who && { phone: who.phone }),
+      ...(who.userId && { userId: who.userId }),
       profileName: "Tumelo",
       messageId: `m${++n}`,
       timestamp: clock,
@@ -637,5 +668,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, linkCodes, staffUserIds, advance };
 }

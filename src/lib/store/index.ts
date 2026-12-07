@@ -1,3 +1,4 @@
+import { displayWaId } from "@/lib/whatsapp/inbound";
 import { interpretStore, type StoreInterpretation } from "@/lib/ai/store-intent";
 import { formatPula } from "@/lib/money";
 import { alertStaff } from "@/lib/engine/alerts";
@@ -306,7 +307,7 @@ async function placeOrder(ctx: Context, customer: Customer) {
     roles: ["owner", "manager"],
     text: [
       `🔔 *New order ${order.orderNo}*${pending ? "" : " (auto-confirmed)"}`,
-      `${customer.name} (+${ctx.message.from})`,
+      `${customer.name} (${displayWaId(ctx.message.from, ctx.message.username)})`,
       ...lines,
       where,
       `Total ${formatPula(order.total)}`,
@@ -364,7 +365,7 @@ async function handoverToHuman(ctx: Context, customer: Customer, text: string, r
   await ctx.reply({ type: "text", text });
   await alertStaff(ctx, {
     roles: ["owner", "manager", "staff"],
-    text: `💬 *${customer.name}* (+${ctx.message.from}) ${reason}. Reply to them from the dashboard: Inbox.`,
+    text: `💬 *${customer.name}* (${displayWaId(ctx.message.from, ctx.message.username)}) ${reason}. Reply to them from the dashboard: Inbox.`,
   });
 }
 
@@ -383,7 +384,7 @@ export async function handleStore(ctx: Context): Promise<void> {
   }
 
   const customer: Customer =
-    ctx.party.kind === "customer" ? ctx.party.customer : await repo.getOrCreateCustomer(business.id, message.from, ctx.party.user.name);
+    ctx.party.kind === "customer" ? ctx.party.customer : await repo.getOrCreateCustomer(business.id, message.from, ctx.party.user.name, message.userId);
 
   // 1. Buttons and list picks
   if (c.kind === "button" || c.kind === "list") {

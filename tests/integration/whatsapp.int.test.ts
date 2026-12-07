@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { supabaseRepo } from "@/lib/db/supabase-repo";
-import { handleInbound } from "@/lib/engine/handle";
+import { handleInbound, handleUserIdChange } from "@/lib/engine/handle";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { FakeAI } from "../fake-shop";
 
@@ -32,7 +32,12 @@ const sent: { to: string; msg: OutboundMessage }[] = [];
 const files: { filename: string; data: Buffer }[] = [];
 let n = 0;
 
-async function say(from: string, content: string | { kind: "button" | "list"; id: string; title: string }, ai: FakeAI | null = null) {
+async function say(
+  from: string,
+  content: string | { kind: "button" | "list"; id: string; title: string },
+  ai: FakeAI | null = null,
+  who: { phone?: string | null; userId?: string } = {},
+) {
   return handleInbound(
     {
       repo,
@@ -45,6 +50,8 @@ async function say(from: string, content: string | { kind: "button" | "list"; id
     {
       phoneNumberId: SHOP_NUMBER,
       from,
+      ...("phone" in who && { phone: who.phone }),
+      ...(who.userId && { userId: who.userId }),
       profileName: "Integration Test",
       messageId: `in-${run}-${++n}`,
       timestamp: new Date(),
@@ -257,5 +264,39 @@ describe("lay-bye on the real database", () => {
     expect(done!.status).toBe("collected");
     const { data: sale } = await db.from("sales").select("payment_method").eq("id", done!.sale_id).single();
     expect(sale!.payment_method).toBe("layby");
+  });
+});
+
+describe("WhatsApp usernames on the real database", () => {
+  it("remembers staff by user id, so they're still known when their number is hidden", async () => {
+    const id = `BW.staff${run}`;
+    await say(STAFF, "stock rebar y12", null, { userId: id });
+    expect(await say(id, "stock rebar y12", null, { phone: null, userId: id })).toBe("office");
+    expect(sent.at(-1)!.to).toBe(id);
+    expect(lastText()).toMatch(/\*Rebar Y12 6m\*: \d+ each/);
+  });
+
+  it("creates hidden-number customers without a phone and follows a re-issued user id", async () => {
+    const id = `BW.cust${run}`;
+    expect(await say(id, "hi", null, { phone: null, userId: id })).toBe("store");
+    const { data: c } = await db.from("customers").select("id, phone, wa_id, wa_user_id, name").eq("wa_user_id", id).single();
+    expect(c).toMatchObject({ phone: null, wa_id: id, name: "Integration Test" });
+
+    await handleUserIdChange(repo, { phoneNumberId: SHOP_NUMBER, previousUserId: id, userId: `${id}b`, phone: null });
+    await say(`${id}b`, "hi again", null, { phone: null, userId: `${id}b` });
+    const { data: after } = await db.from("customers").select("id, wa_id").eq("wa_user_id", `${id}b`).single();
+    expect(after).toEqual({ id: c!.id, wa_id: `${id}b` });
+    const { count } = await db.from("conversations").select("id", { count: "exact", head: true }).in("wa_user_id", [id, `${id}b`]);
+    expect(count).toBe(1);
+  });
+
+  it("links a hidden staff number with a one-time code", async () => {
+    const id = `BW.join${run}`;
+    await db.from("business_users").update({ link_code: "246810", link_code_expires_at: new Date(Date.now() + 60_000).toISOString() }).eq("phone", `+${OWNER}`);
+    await say(id, "join 246810", null, { phone: null, userId: id });
+    expect(lastText()).toContain("Linked! Hi Neo Molefe");
+    expect(await say(id, "stock rebar y12", null, { phone: null, userId: id })).toBe("office");
+    // put the owner back on their phone-learned id for later runs
+    await db.from("business_users").update({ wa_user_id: null }).eq("phone", `+${OWNER}`);
   });
 });

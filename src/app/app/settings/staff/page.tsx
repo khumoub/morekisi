@@ -1,8 +1,9 @@
 import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { ActionForm } from "@/components/action-form";
-import { Badge, Card, Field, Input, PageHeader, Select } from "@/components/ui";
-import { addStaff, updateStaff } from "../actions";
+import { adminClient } from "@/lib/db/server";
+import { Badge, Card, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
+import { addStaff, makeLinkCode, updateStaff } from "../actions";
 
 export const metadata = { title: "Staff · Morekisi" };
 
@@ -13,8 +14,9 @@ const ROLE_HELP = {
   driver: "WhatsApp only: the deliveries assigned to them",
 };
 
-export default async function StaffPage() {
+export default async function StaffPage({ searchParams }: { searchParams: Promise<{ code?: string; for?: string }> }) {
   const session = await requireRole("owner");
+  const { code, for: codeFor } = await searchParams;
   const db = await userClient();
   const { data: people } = await db
     .from("business_users")
@@ -22,6 +24,13 @@ export default async function StaffPage() {
     .eq("business_id", session.current.businessId)
     .order("active", { ascending: false })
     .order("name");
+  // Whose WhatsApp account we know (user ids are hidden from the browser API, so read them here)
+  const { data: ids } = await adminClient()
+    .from("business_users")
+    .select("id, wa_user_id")
+    .eq("business_id", session.current.businessId)
+    .not("wa_user_id", "is", null);
+  const linked = new Set((ids ?? []).map((r) => r.id));
 
   return (
     <>
@@ -29,6 +38,14 @@ export default async function StaffPage() {
         title="Staff"
         description="Everyone listed here can use your shop's WhatsApp number as staff (back office) and sign in to this dashboard."
       />
+      {code && /^\d{6}$/.test(code) && (
+        <div className="mb-6">
+          <Notice tone="success">
+            Link code for <strong>{codeFor}</strong>: <span className="font-mono text-lg font-bold tracking-widest">{code}</span>. Ask them to send{" "}
+            <strong>join {code}</strong> to your shop&apos;s WhatsApp number. It works once, within 24 hours.
+          </Notice>
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
@@ -55,7 +72,24 @@ export default async function StaffPage() {
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 tabular-nums">{p.phone}</td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {p.phone}
+                        {p.active && (
+                          <div className="mt-1 flex items-center gap-2 whitespace-nowrap text-xs">
+                            {linked.has(p.id) ? (
+                              <span className="text-emerald-700">✓ WhatsApp linked</span>
+                            ) : (
+                              <span className="text-neutral-400" title="Linked automatically on their first message. If their WhatsApp hides their number (username), use a link code.">
+                                not linked yet
+                              </span>
+                            )}
+                            <form action={makeLinkCode}>
+                              <input type="hidden" name="id" value={p.id} />
+                              <button className="text-neutral-500 underline">Link code</button>
+                            </form>
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         {isMe ? (
                           <Badge tone="green">{p.role}</Badge>
