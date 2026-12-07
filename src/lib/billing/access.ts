@@ -71,6 +71,8 @@ export interface Plan {
   maxBranches: number | null;
   maxProducts: number | null;
   aiCalls: number | null;
+  /** WhatsApp messages the shop may send per month (null = unlimited). */
+  messageAllowance: number | null;
   public: boolean;
 }
 
@@ -82,6 +84,7 @@ export function planFromRow(r: {
   max_branches: number | null;
   max_products: number | null;
   ai_calls: number | null;
+  message_allowance?: number | null;
   public: boolean;
 }): Plan {
   return {
@@ -92,6 +95,7 @@ export function planFromRow(r: {
     maxBranches: r.max_branches,
     maxProducts: r.max_products,
     aiCalls: r.ai_calls,
+    messageAllowance: r.message_allowance ?? null,
     public: r.public,
   };
 }

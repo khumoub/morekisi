@@ -2,7 +2,8 @@ import Link from "next/link";
 import { hasRole, loadSession } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { accessNotice, type Plan } from "@/lib/billing/access";
-import { billingDetails, getPlans, getUsage } from "@/lib/billing/data";
+import { billingDetails, getMetaPricing, getPlans, getUsage } from "@/lib/billing/data";
+import { allowanceState, estimateMetaCost, sentTotal } from "@/lib/billing/messages";
 import { PlanCards } from "@/components/plan-cards";
 import { Badge, buttonClass, Card, Field, Input, Notice, PageHeader } from "@/components/ui";
 import { formatPula } from "@/lib/money";
@@ -47,9 +48,10 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const { current, memberships } = session;
   const { done } = await searchParams;
   const db = adminClient();
-  const [plans, usage, { data: events }] = await Promise.all([
+  const [plans, usage, pricing, { data: events }] = await Promise.all([
     getPlans(db),
     getUsage(db, current.businessId),
+    getMetaPricing(db),
     db.from("billing_events").select("id, kind, amount, months, detail, by_label, created_at").eq("business_id", current.businessId).order("created_at", { ascending: false }).limit(20),
   ]);
   const plan = plans.find((p) => p.code === current.plan)!;
@@ -57,6 +59,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const a = current.access;
   const notice = accessNotice(a);
   const choosable = plans.filter((p) => p.public);
+  const messages = allowanceState(sentTotal(usage.sent), plan.messageAllowance);
+  const cost = estimateMetaCost(usage.sent, pricing);
 
   return (
     <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950">
@@ -139,11 +143,57 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
               <Meter label="Branches" used={usage.branches} max={plan.maxBranches} />
               <Meter label="Products" used={usage.products} max={plan.maxProducts} />
               <Meter label="AI messages this month" used={usage.aiCalls} max={plan.aiCalls} />
+              <Meter label="WhatsApp messages sent this month" used={messages.used} max={plan.messageAllowance} />
             </div>
+            {messages.level === "over" && (
+              <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-900 dark:bg-red-950 dark:text-red-200">
+                This month&apos;s WhatsApp messages are used up, so promotions are paused until next month. Replies, order updates and reminders keep working.
+              </p>
+            )}
             <p className="mt-3 text-xs text-neutral-500">
-              WhatsApp messages this month: {usage.messagesIn.toLocaleString("en-BW")} received, {usage.messagesOut.toLocaleString("en-BW")} sent. When the AI
-              allowance runs out the bot still understands simple commands (e.g. &quot;stock cement&quot;, &quot;sales today&quot;).
+              WhatsApp this month: {usage.messagesIn.toLocaleString("en-BW")} received, {messages.used.toLocaleString("en-BW")} sent
+              {usage.socialIn + usage.socialOut > 0 && <> · Facebook &amp; Instagram: {(usage.socialIn + usage.socialOut).toLocaleString("en-BW")} messages (not counted)</>}. When the
+              AI allowance runs out the bot still understands simple commands (e.g. &quot;stock cement&quot;, &quot;sales today&quot;). When the WhatsApp allowance runs out only
+              promotions stop.
             </p>
+          </Card>
+          <Card className="lg:col-span-3">
+            <h2 className="font-semibold">Meta&apos;s WhatsApp charges this month (estimate)</h2>
+            <p className="mt-1 text-sm text-neutral-500">
+              Meta charges per message sent, on top of your Morekisi plan. If the WhatsApp account is in your own name, Meta bills you directly; if it runs on the
+              Morekisi account, this is included. Prices for {pricing.market}; the first {pricing.freeService.toLocaleString("en-BW")} replies in open chats each month are free.
+            </p>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-neutral-500">
+                  <tr>
+                    <th className="py-1 font-medium">Messages</th>
+                    <th className="py-1 text-right font-medium">Sent</th>
+                    <th className="py-1 text-right font-medium">Charged</th>
+                    <th className="py-1 text-right font-medium">Estimate</th>
+                  </tr>
+                </thead>
+                <tbody className="tabular-nums">
+                  {cost.lines.map((l) => (
+                    <tr key={l.label} className="border-t border-neutral-100 dark:border-neutral-800">
+                      <td className="py-1.5">{l.label}</td>
+                      <td className="py-1.5 text-right">{l.count.toLocaleString("en-BW")}</td>
+                      <td className="py-1.5 text-right">{l.billable.toLocaleString("en-BW")}</td>
+                      <td className="py-1.5 text-right">{formatPula(Math.round(l.usd * pricing.usdToBwp * 100))}</td>
+                    </tr>
+                  ))}
+                  <tr className="border-t border-neutral-200 font-semibold dark:border-neutral-700">
+                    <td className="py-1.5" colSpan={3}>
+                      Total
+                    </td>
+                    <td className="py-1.5 text-right">
+                      {formatPula(cost.thebe)} <span className="font-normal text-neutral-500">(${cost.usd.toFixed(2)})</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-2 text-xs text-neutral-500">An estimate from Morekisi&apos;s count; Meta&apos;s invoice is what counts. Promotions cost the most per message.</p>
           </Card>
         </div>
 

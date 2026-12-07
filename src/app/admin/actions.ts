@@ -43,3 +43,27 @@ export async function adminSetStatus(form: FormData) {
     action === "reactivate" ? "Shop reactivated." : action === "suspend" ? "Shop suspended." : "Subscription cancelled.",
   );
 }
+
+export async function adminSetPricing(form: FormData) {
+  await requirePlatformAdmin();
+  const num = (k: string, max: number) => {
+    const n = Number(str(form, k));
+    return Number.isFinite(n) && n >= 0 && n <= max ? n : null;
+  };
+  const fields = {
+    market: str(form, "market").slice(0, 60) || "Rest of Africa",
+    marketing_usd: num("marketing_usd", 1),
+    utility_usd: num("utility_usd", 1),
+    authentication_usd: num("authentication_usd", 1),
+    free_service: num("free_service", 1_000_000),
+    usd_to_bwp: num("usd_to_bwp", 1000),
+  };
+  if (Object.values(fields).some((v) => v === null) || !Number.isInteger(fields.free_service)) {
+    redirect(`/admin?done=${encodeURIComponent("⚠️ Prices must be numbers (USD per message, e.g. 0.0259).")}`);
+  }
+  const { error } = await adminClient()
+    .from("meta_pricing")
+    .update({ ...fields, updated_at: new Date().toISOString() })
+    .eq("id", 1);
+  redirect(`/admin?done=${encodeURIComponent(error ? `⚠️ ${error.message}` : "Meta prices saved.")}`);
+}

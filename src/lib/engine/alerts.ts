@@ -33,6 +33,7 @@ export function alertMessage(contact: Pick<StaffContact, "lastInboundAt">, now: 
     type: "template",
     name: template,
     language: process.env.WHATSAPP_ALERT_TEMPLATE_LANG ?? "en",
+    category: "utility",
     components: [{ type: "body", parameters: [{ type: "text", text: shopName }, { type: "text", text: templateSafe(text) }] }],
   };
 }

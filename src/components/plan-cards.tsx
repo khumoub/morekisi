@@ -29,6 +29,7 @@ export function PlanCards({ plans, current, action }: { plans: Plan[]; current?:
             <li>{limit(p.maxBranches, "branches", "branch")}</li>
             <li>{limit(p.maxProducts, "products", "product")}</li>
             <li>{limit(p.aiCalls, "AI messages / month", "AI message / month")}</li>
+            <li>{limit(p.messageAllowance, "WhatsApp messages sent / month", "WhatsApp message sent / month")}</li>
             <li>Own WhatsApp number, shop page, invoices</li>
           </ul>
           {action && <div className="mt-4">{action(p)}</div>}

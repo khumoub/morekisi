@@ -69,13 +69,19 @@ export async function segmentRecipients(businessId: string, segment: Segment, no
   return withConversations(businessId, list);
 }
 
-function messageFor(r: Recipient, now: Date, text: string, template: { name: string | undefined; params: string[] }): OutboundMessage | null {
+function messageFor(
+  r: Recipient,
+  now: Date,
+  text: string,
+  template: { name: string | undefined; params: string[]; category: "marketing" | "utility" },
+): OutboundMessage | null {
   if (inServiceWindow(r.lastInboundAt, now)) return { type: "text", text };
   if (!template.name) return null;
   return {
     type: "template",
     name: template.name,
     language: process.env.WHATSAPP_TEMPLATE_LANG ?? "en",
+    category: template.category,
     components: [{ type: "body", parameters: template.params.map((p) => ({ type: "text" as const, text: templateSafe(p) })) }],
   };
 }
@@ -130,7 +136,7 @@ export async function sendReminders(businessId: string, now = new Date()): Promi
     const text = `Dumela ${r.name.split(" ")[0]} 👋\nA friendly reminder from *${b.name}*: your account balance is *${formatPula(r.balance)}*${since ? ` (since ${since})` : ""}.\n${howToPay}\n\nReply here if you have any questions, or *STOP* to stop reminders.`;
     const msg = simulator()
       ? { type: "text" as const, text }
-      : messageFor(r, now, text, { name: process.env.WHATSAPP_REMINDER_TEMPLATE, params: [r.name.split(" ")[0], b.name, formatPula(r.balance), howToPay] });
+      : messageFor(r, now, text, { name: process.env.WHATSAPP_REMINDER_TEMPLATE, params: [r.name.split(" ")[0], b.name, formatPula(r.balance), howToPay], category: "utility" });
     if (!msg) {
       result.skipped++;
       continue;
@@ -160,7 +166,7 @@ export async function sendCampaign(campaignId: string, now = new Date()): Promis
   const rows: { campaign_id: string; customer_id: string; status: string }[] = [];
   for (const r of recipients) {
     const text = `📣 *${shop}*\n${c.message}\n\n_Reply STOP to stop these messages._`;
-    const msg = simulator() ? { type: "text" as const, text } : messageFor(r, now, text, { name: process.env.WHATSAPP_PROMO_TEMPLATE, params: [shop, c.message] });
+    const msg = simulator() ? { type: "text" as const, text } : messageFor(r, now, text, { name: process.env.WHATSAPP_PROMO_TEMPLATE, params: [shop, c.message], category: "marketing" });
     if (!msg) {
       result.skipped++;
       rows.push({ campaign_id: c.id, customer_id: r.id, status: "skipped" });

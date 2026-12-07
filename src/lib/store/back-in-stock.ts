@@ -27,6 +27,7 @@ export function backInStockMessage(a: StockAlert, shop: string, now: Date, opts:
     type: "template",
     name: opts.template,
     language: process.env.WHATSAPP_TEMPLATE_LANG ?? "en",
+    category: "marketing", // Meta treats "back in stock" as marketing
     components: [{ type: "body", parameters: [first, a.productName, shop].map((p) => ({ type: "text" as const, text: templateSafe(p) })) }],
   };
 }

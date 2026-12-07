@@ -2,7 +2,9 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
-import { sendCampaign, sendReminders, type Segment } from "@/lib/crm/messaging";
+import { segmentRecipients, sendCampaign, sendReminders, type Segment } from "@/lib/crm/messaging";
+import { messageAllowanceFor } from "@/lib/billing/allowance";
+import { promotionBlocked } from "@/lib/billing/messages";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
 import { parsePula } from "@/lib/money";
@@ -50,6 +52,9 @@ export async function sendBroadcast(_prev: ActionResult, form: FormData): Promis
   if (message.length < 5) return { error: "Write the message." };
   if (message.length > 700) return { error: "Keep it under 700 characters." };
   if (!segment) return { error: "Choose who gets it (and the tag, if by tag)." };
+  const [allowance, recipients] = await Promise.all([messageAllowanceFor(current.businessId), segmentRecipients(current.businessId, segment)]);
+  const blocked = promotionBlocked(allowance, recipients.length);
+  if (blocked) return { error: blocked };
   const { data, error } = await adminClient()
     .from("campaigns")
     .insert({ business_id: current.businessId, name, message, segment, created_by: current.userId })

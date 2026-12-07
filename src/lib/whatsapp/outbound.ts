@@ -40,7 +40,10 @@ export type OutboundMessage =
   /** A document by public `link`, or by `id` from uploadMedia (preferred: no public URL needed). */
   | { type: "document"; link?: string; id?: string; filename: string; caption?: string }
   | { type: "location_request"; body: string }
-  | { type: "template"; name: string; language: string; components?: TemplateComponent[] };
+  | { type: "template"; name: string; language: string; components?: TemplateComponent[]; category?: TemplateCategory };
+
+/** Meta's pricing category of an approved template (for usage counting only; not sent to Meta). */
+export type TemplateCategory = "marketing" | "utility" | "authentication";
 
 /** A pre-approved template, required for messages sent outside the 24-hour window (and for login codes). */
 export interface TemplateComponent {
@@ -56,6 +59,7 @@ export function loginCodeTemplate(name: string, language: string, code: string):
     type: "template",
     name,
     language,
+    category: "authentication",
     components: [
       { type: "body", parameters: [{ type: "text", text: code }] },
       { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: code }] },

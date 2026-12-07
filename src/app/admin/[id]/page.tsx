@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminClient } from "@/lib/db/server";
 import { accessFor, type SubscriptionStatus } from "@/lib/billing/access";
-import { getPlans, getUsage } from "@/lib/billing/data";
+import { getMetaPricing, getPlans, getUsage } from "@/lib/billing/data";
+import { estimateMetaCost, sentTotal } from "@/lib/billing/messages";
 import { formatPula } from "@/lib/money";
 import { Badge, buttonClass, Card, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { adminExtendTrial, adminRecordPayment, adminSetPlan, adminSetStatus } from "../actions";
@@ -20,9 +21,10 @@ export default async function AdminShop({ params, searchParams }: { params: Prom
     .eq("id", id)
     .maybeSingle();
   if (!shop) notFound();
-  const [plans, usage, { data: people }, { data: number }, { data: events }] = await Promise.all([
+  const [plans, usage, pricing, { data: people }, { data: number }, { data: events }] = await Promise.all([
     getPlans(db),
     getUsage(db, id),
+    getMetaPricing(db),
     db.from("business_users").select("id, name, phone, role, active").eq("business_id", id).order("role").order("name"),
     db.from("wa_accounts").select("display_phone, phone_number_id").eq("business_id", id).eq("active", true).maybeSingle(),
     db.from("billing_events").select("id, kind, amount, months, detail, by_label, created_at").eq("business_id", id).order("created_at", { ascending: false }).limit(50),
@@ -82,7 +84,10 @@ export default async function AdminShop({ params, searchParams }: { params: Prom
               ["Branches", usage.branches, plan.maxBranches],
               ["Products", usage.products, plan.maxProducts],
               ["AI this month", usage.aiCalls, plan.aiCalls],
-              ["Messages in / out", `${usage.messagesIn} / ${usage.messagesOut}`, null],
+              ["WhatsApp sent this month", sentTotal(usage.sent), plan.messageAllowance],
+              ["WhatsApp received", usage.messagesIn, null],
+              ["  promotions / updates / replies", `${usage.sent.marketing} / ${usage.sent.utility} / ${usage.sent.service}`, null],
+              ["Meta charges (est.)", formatPula(estimateMetaCost(usage.sent, pricing).thebe), null],
             ].map(([label, used, max]) => (
               <div key={String(label)} className="flex justify-between">
                 <dt className="text-neutral-500">{label}</dt>

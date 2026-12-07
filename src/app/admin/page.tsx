@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { adminClient } from "@/lib/db/server";
 import { accessFor, type AccessState, type SubscriptionStatus } from "@/lib/billing/access";
-import { getPlans } from "@/lib/billing/data";
+import { getMetaPricing, getPlans } from "@/lib/billing/data";
+import { allowanceState, estimateMetaCost } from "@/lib/billing/messages";
+import { adminSetPricing } from "./actions";
 import { usageMonth } from "@/lib/billing/usage";
 import { formatPula } from "@/lib/money";
 import { Badge, Card, Input, PageHeader, Select } from "@/components/ui";
@@ -16,15 +18,16 @@ const STATE_TONE: Record<AccessState, "green" | "amber" | "red" | "neutral"> = {
 };
 const date = (d: string | Date) => new Date(d).toLocaleDateString("en-BW", { day: "numeric", month: "short", year: "numeric" });
 
-export default async function AdminHome({ searchParams }: { searchParams: Promise<{ q?: string; state?: string }> }) {
-  const { q = "", state = "" } = await searchParams;
+export default async function AdminHome({ searchParams }: { searchParams: Promise<{ q?: string; state?: string; done?: string }> }) {
+  const { q = "", state = "", done } = await searchParams;
   const db = adminClient();
-  const [plans, { data: shops, error }, { data: owners }, { data: numbers }, { data: usage }, { data: claims }] = await Promise.all([
+  const [plans, pricing, { data: shops, error }, { data: owners }, { data: numbers }, { data: usage }, { data: claims }] = await Promise.all([
     getPlans(db),
+    getMetaPricing(db),
     db.from("businesses").select("id, name, slug, plan, status, trial_ends_at, paid_until, created_at").order("created_at", { ascending: false }).limit(1000),
     db.from("business_users").select("business_id, name, phone").eq("role", "owner").eq("active", true),
     db.from("wa_accounts").select("business_id, display_phone").eq("active", true),
-    db.from("usage_monthly").select("business_id, messages_in, messages_out, ai_calls").eq("month", usageMonth()),
+    db.from("usage_monthly").select("business_id, messages_in, ai_calls, wa_service, wa_marketing, wa_utility, wa_authentication").eq("month", usageMonth()),
     db.from("billing_events").select("business_id, kind, created_at").in("kind", ["payment_claimed", "payment"]).order("created_at", { ascending: false }).limit(2000),
   ]);
   if (error) throw new Error(error.message);
@@ -48,7 +51,14 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
     number: numberOf.get(s.id),
     usage: usageOf.get(s.id),
     claim: claimOpen(s.id),
-  }));
+  })).map((r) => {
+    const sent = { service: r.usage?.wa_service ?? 0, marketing: r.usage?.wa_marketing ?? 0, utility: r.usage?.wa_utility ?? 0, authentication: r.usage?.wa_authentication ?? 0 };
+    return {
+      ...r,
+      messages: allowanceState(sent.service + sent.marketing + sent.utility + sent.authentication, price.get(r.plan)?.messageAllowance ?? null),
+      metaCost: estimateMetaCost(sent, pricing).thebe,
+    };
+  });
   const count = (st: AccessState) => rows.filter((r) => r.access.state === st).length;
   const paying = rows.filter((r) => (r.access.state === "active" || r.access.state === "grace") && (price.get(r.plan)?.priceThebe ?? 0) > 0);
   const mrr = paying.reduce((sum, r) => sum + (price.get(r.plan)?.priceThebe ?? 0), 0);
@@ -67,12 +77,14 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
     { label: "Paused", value: count("expired") + count("suspended") },
     { label: "Monthly revenue", value: formatPula(mrr) },
     { label: "Payments to confirm", value: rows.filter((r) => r.claim).length },
+    { label: "Meta charges this month (est.)", value: formatPula(rows.reduce((t, r) => t + r.metaCost, 0)) },
   ];
 
   return (
     <>
       <PageHeader title="Shops" description="Every business on Morekisi. Open one to change its plan, record a payment, extend a trial or suspend it." />
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {done && <p className="mb-4 rounded-md bg-neutral-100 px-3 py-2 text-sm dark:bg-neutral-800">{done}</p>}
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {stats.map((s) => (
           <Card key={s.label}>
             <p className="text-xs text-neutral-500">{s.label}</p>
@@ -106,7 +118,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
               <th className="px-4 py-2">Plan</th>
               <th className="px-4 py-2">Status</th>
               <th className="px-4 py-2">WhatsApp</th>
-              <th className="px-4 py-2 text-right">Msgs / AI this month</th>
+              <th className="px-4 py-2 text-right">WhatsApp sent · Meta est. · AI</th>
               <th className="px-4 py-2">Joined</th>
             </tr>
           </thead>
@@ -134,7 +146,11 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
                 </td>
                 <td className="px-4 py-2 text-xs">{r.number ?? <span className="text-neutral-400">not connected</span>}</td>
                 <td className="px-4 py-2 text-right tabular-nums">
-                  {(r.usage?.messages_in ?? 0) + (r.usage?.messages_out ?? 0)} / {r.usage?.ai_calls ?? 0}
+                  <span className={r.messages.level === "over" ? "font-semibold text-red-700" : r.messages.level === "warn" ? "text-amber-700" : ""}>
+                    {r.messages.used.toLocaleString("en-BW")}
+                    {r.messages.allowance !== null && ` / ${r.messages.allowance.toLocaleString("en-BW")}`}
+                  </span>
+                  <span className="text-neutral-500"> · {formatPula(r.metaCost)} · {r.usage?.ai_calls ?? 0}</span>
                 </td>
                 <td className="px-4 py-2 text-neutral-500">{date(r.created_at)}</td>
               </tr>
@@ -148,6 +164,34 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
             )}
           </tbody>
         </table>
+      </Card>
+
+      <Card className="mt-6">
+        <h2 className="font-semibold">Meta WhatsApp prices</h2>
+        <p className="mt-1 text-sm text-neutral-500">
+          Used for the cost estimates shown to shops and here. Check Meta&apos;s rate card each quarter (changes take effect on the 1st of a quarter). Last changed{" "}
+          {date(pricing.updatedAt ?? new Date())}.
+        </p>
+        <form action={adminSetPricing} className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {(
+            [
+              ["market", "Market", pricing.market],
+              ["marketing_usd", "Marketing (USD)", pricing.marketingUsd],
+              ["utility_usd", "Utility / service (USD)", pricing.utilityUsd],
+              ["authentication_usd", "Authentication (USD)", pricing.authenticationUsd],
+              ["free_service", "Free replies / month", pricing.freeService],
+              ["usd_to_bwp", "1 USD in Pula", pricing.usdToBwp],
+            ] as const
+          ).map(([name, label, value]) => (
+            <label key={name} className="text-sm">
+              <span className="text-neutral-500">{label}</span>
+              <Input name={name} defaultValue={String(value)} required />
+            </label>
+          ))}
+          <div>
+            <button className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white">Save prices</button>
+          </div>
+        </form>
       </Card>
     </>
   );
