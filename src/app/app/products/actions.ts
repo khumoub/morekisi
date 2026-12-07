@@ -45,6 +45,7 @@ const productSchema = z.object({
   id: z.string().uuid().optional().or(z.literal("").transform(() => undefined)),
   name: text(120, 2, "Enter a product name"),
   sku: text(40),
+  barcode: text(40).refine((v) => v === "" || /^[0-9A-Za-z-]{4,40}$/.test(v), "A barcode is 4–40 letters, digits or dashes"),
   category_id: z.string().optional(),
   new_category: text(60),
   unit: text(20).transform((v) => v.toLowerCase() || "each"),
@@ -87,6 +88,7 @@ export async function saveProduct(_prev: ActionResult, form: FormData): Promise<
   const fields = {
     name: p.name,
     sku: p.sku || null,
+    barcode: p.barcode || null,
     category_id: categoryId,
     unit: p.unit,
     sell_price: p.sell_price,
@@ -182,5 +184,6 @@ export async function importProducts(rows: ImportRow[]): Promise<{ error?: strin
 
 function friendly(message: string) {
   if (message.includes("products_business_id_sku_key")) return "Another product already uses that code (SKU).";
+  if (message.includes("products_barcode")) return "Another product already has that barcode.";
   return message;
 }

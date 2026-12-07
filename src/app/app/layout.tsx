@@ -9,6 +9,7 @@ const nav = [
   { href: "/app", label: "Home", minRole: "staff" },
   { href: "/app/inbox", label: "Inbox", minRole: "staff" },
   { href: "/app/orders", label: "Orders", minRole: "staff" },
+  { href: "/app/counter", label: "Counter", minRole: "staff" },
   { href: "/app/sales", label: "Sales", minRole: "staff" },
   { href: "/app/quotations", label: "Quotations", minRole: "staff" },
   { href: "/app/laybys", label: "Lay-byes", minRole: "staff" },

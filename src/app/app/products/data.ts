@@ -4,6 +4,7 @@ import { userClient } from "@/lib/db/user";
 export interface ProductRow {
   id: string;
   sku: string | null;
+  barcode: string | null;
   name: string;
   unit: string;
   sell_price: number;
@@ -24,7 +25,7 @@ export interface ProductRow {
 }
 
 const COLUMNS =
-  "id, sku, name, unit, sell_price, reorder_level, active, show_in_shop, track_stock, description, aliases, category_id";
+  "id, sku, barcode, name, unit, sell_price, reorder_level, active, show_in_shop, track_stock, description, aliases, category_id";
 
 /** Products with stock levels, category names and (for managers) cost prices. */
 export async function loadProducts(businessId: string, withCosts: boolean, ids?: string[]): Promise<ProductRow[]> {

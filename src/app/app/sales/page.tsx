@@ -34,9 +34,14 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
         title="Sales"
         description={`${completed.length} invoices shown · ${formatPula(total)}`}
         actions={
-          <Link href="/app/quotations" className={buttonClass("secondary")}>
-            Quotations
-          </Link>
+          <>
+            <Link href="/app/counter" className={buttonClass()}>
+              + Counter sale
+            </Link>
+            <Link href="/app/quotations" className={buttonClass("secondary")}>
+              Quotations
+            </Link>
+          </>
         }
       />
       <form className="mb-4 flex gap-2">
@@ -46,7 +51,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
 
       {(sales ?? []).length === 0 ? (
         <Card>
-          <p className="text-sm text-neutral-500">No sales yet. Staff record sales by sending a WhatsApp message to the shop&apos;s number.</p>
+          <p className="text-sm text-neutral-500">No sales yet. Record walk-in sales on the Counter screen, or by sending a WhatsApp message to the shop&apos;s number.</p>
         </Card>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">

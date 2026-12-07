@@ -23,6 +23,9 @@ export function ProductForm({
         <Field label="Code / SKU" hint="Optional. Used to match products when importing.">
           <Input name="sku" defaultValue={product?.sku ?? ""} placeholder="CEM425" />
         </Field>
+        <Field label="Barcode" hint="Optional. Scan it with a USB scanner or type the number on the label, for the counter screen.">
+          <Input name="barcode" defaultValue={product?.barcode ?? ""} placeholder="6009876543210" inputMode="numeric" autoComplete="off" />
+        </Field>
         <Field label="Category">
           <Select name="category_id" defaultValue={product?.category_id ?? ""}>
             <option value="">No category</option>
