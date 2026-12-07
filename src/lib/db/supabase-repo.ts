@@ -154,6 +154,61 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       };
     },
 
+    async requestStockAlert(businessId, customerId, productId) {
+      const { error } = await db.from("stock_alerts").insert({ business_id: businessId, customer_id: customerId, product_id: productId });
+      if (error?.code === UNIQUE_VIOLATION) return false;
+      if (error) fail("requestStockAlert", error);
+      return true;
+    },
+
+    async dueStockAlerts(businessId) {
+      await db.rpc("expire_stock_alerts", { p_business: businessId });
+      const { data, error } = await db.rpc("due_stock_alerts", { p_business: businessId });
+      if (error) fail("dueStockAlerts", error);
+      return ((data ?? []) as {
+        alert_id: string; customer_id: string; customer_name: string; wa_id: string; last_inbound_at: string | null;
+        product_id: string; product_name: string; unit: string; price: number;
+      }[]).map((r) => ({
+        alertId: r.alert_id,
+        customerId: r.customer_id,
+        customerName: r.customer_name,
+        waId: r.wa_id,
+        lastInboundAt: r.last_inbound_at,
+        productId: r.product_id,
+        productName: r.product_name,
+        unit: r.unit,
+        price: Number(r.price),
+      }));
+    },
+
+    async markStockAlertsNotified(alertIds) {
+      const { error } = await db.from("stock_alerts").update({ notified_at: new Date().toISOString() }).in("id", alertIds);
+      if (error) fail("markStockAlertsNotified", error);
+    },
+
+    async lastPurchase(businessId, customerId) {
+      const [orders, sales] = await Promise.all([
+        db.from("orders").select("order_no, created_at, order_items(product_id, description, qty)").eq("business_id", businessId).eq("customer_id", customerId)
+          .not("status", "in", "(rejected,cancelled)").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+        db.from("sales").select("invoice_no, created_at, sale_items(product_id, description, qty)").eq("business_id", businessId).eq("customer_id", customerId)
+          .eq("status", "completed").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      if (orders.error) fail("lastPurchase", orders.error);
+      if (sales.error) fail("lastPurchase", sales.error);
+      type Line = { product_id: string; description: string; qty: number };
+      const o = orders.data as { order_no: string; created_at: string; order_items: Line[] } | null;
+      const sl = sales.data as { invoice_no: string; created_at: string; sale_items: Line[] } | null;
+      // an order becomes a sale when it's completed: prefer whichever is newer
+      const pick = o && (!sl || o.created_at >= sl.created_at) ? { ref: o.order_no, date: o.created_at, lines: o.order_items } : sl ? { ref: sl.invoice_no, date: sl.created_at, lines: sl.sale_items } : null;
+      if (!pick) return null;
+      const ids = [...new Set(pick.lines.map((l) => l.product_id))];
+      const { data: live } = await db.from("products").select("id, name").in("id", ids).eq("active", true).eq("show_in_shop", true);
+      const names = new Map((live ?? []).map((p) => [p.id, p.name]));
+      const qty = new Map<string, number>();
+      for (const l of pick.lines) if (names.has(l.product_id)) qty.set(l.product_id, (qty.get(l.product_id) ?? 0) + Number(l.qty));
+      return { ref: pick.ref, date: pick.date, items: [...qty].map(([productId, q]) => ({ productId, name: names.get(productId)!, qty: q })) };
+    },
+
     async recordAiUsage(businessId) {
       const { error } = await db.rpc("bump_usage", { p_business: businessId, p_kind: "ai_calls", p_n: 1 });
       if (error) fail("recordAiUsage", error);

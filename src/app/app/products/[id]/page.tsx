@@ -28,7 +28,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
   if (!product) notFound();
 
   const db = await userClient();
-  const [categories, movements] = await Promise.all([
+  const [categories, movements, waiting] = await Promise.all([
     loadCategories(current.businessId),
     db
       .from("stock_movements")
@@ -36,7 +36,14 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
       .eq("product_id", id)
       .order("created_at", { ascending: false })
       .limit(25),
+    db
+      .from("stock_alerts")
+      .select("id", { count: "exact", head: true })
+      .eq("product_id", id)
+      .is("notified_at", null)
+      .is("cancelled_at", null),
   ]);
+  const waitingCount = waiting.count ?? 0;
 
   return (
     <>
@@ -76,6 +83,11 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
             {product.low_stock && (
               <p className="mt-3">
                 <Badge tone="amber">At or below reorder level ({product.reorder_level})</Badge>
+              </p>
+            )}
+            {waitingCount > 0 && (
+              <p className="mt-3 text-sm text-neutral-600">
+                🔔 {waitingCount} customer{waitingCount === 1 ? " is" : "s are"} waiting for this. They&apos;ll get a WhatsApp message when you add stock.
               </p>
             )}
           </Card>

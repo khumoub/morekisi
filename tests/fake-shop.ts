@@ -89,6 +89,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const branches = opts.branches ?? [{ id: "br1", name: "Main shop", isMain: true }];
   const staffBranches: Record<string, string> = opts.staffBranches ?? {};
   const usage = { aiCalls: 0 };
+  const stockAlerts: { id: string; customerId: string; productId: string; notified: boolean }[] = [];
   const staffUserIds = new Map<string, string>(); // WhatsApp user id → staff phone
   const userAddress = new Map<string, string>(); // WhatsApp user id → the address we first knew them by
   const linkCodes = new Map<string, string>(); // "join" code → staff phone
@@ -128,6 +129,33 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const words = (q: string) => q.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 1);
   const repo: Repo = {
+    async requestStockAlert(_b, customerId, productId) {
+      if (stockAlerts.some((a) => a.customerId === customerId && a.productId === productId && !a.notified)) return false;
+      stockAlerts.push({ id: `sa${stockAlerts.length + 1}`, customerId, productId, notified: false });
+      return true;
+    },
+    async dueStockAlerts() {
+      return stockAlerts
+        .filter((a) => !a.notified)
+        .flatMap((a) => {
+          const p = products.find((x) => x.id === a.productId)!;
+          const entry = [...waCustomers].find(([, c]) => c.id === a.customerId);
+          if (!entry || p.available <= 0) return [];
+          return [{ alertId: a.id, customerId: a.customerId, customerName: entry[1].name, waId: entry[0], lastInboundAt: lastInbound.get(`conv-${entry[0]}`) ?? null, productId: p.id, productName: p.name, unit: p.unit, price: p.price }];
+        });
+    },
+    async markStockAlertsNotified(ids) {
+      for (const a of stockAlerts) if (ids.includes(a.id)) a.notified = true;
+    },
+    async lastPurchase(_b, customerId) {
+      const o = orders.filter((x) => x.customerId === customerId && x.status !== "rejected" && x.status !== "cancelled").at(-1);
+      if (!o) return null;
+      const items = o.items.flatMap((i) => {
+        const p = products.find((x) => x.name === i.description && x.showInShop);
+        return p ? [{ productId: p.id, name: p.name, qty: i.qty }] : [];
+      });
+      return { ref: o.orderNo, date: o.createdAt, items };
+    },
     async recordAiUsage() {
       usage.aiCalls += 1;
     },
@@ -668,5 +696,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, linkCodes, staffUserIds, advance };
+  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
 }

@@ -17,6 +17,8 @@ export const IDS = {
   human: "store:human",
   cart: "store:cart",
   orders: "store:orders",
+  reorder: "store:reorder",
+  notify: (id: string) => `notify:${id}`,
   account: "store:account",
   checkout: "co:start",
   emptyCart: "co:empty",
@@ -58,7 +60,8 @@ export function parseStoreText(text: string): StoreInterpretation | null {
   if (/^(quote|quotation)$/.test(t)) return is("request_quote");
   if (/^(cart|my cart|basket|my basket|view cart)$/.test(t)) return is("view_cart");
   if (/^(checkout|check out|place order|order now|that'?s all|done)$/.test(t)) return is("checkout");
-  if (/\b(my orders?|order status|where is my order)\b/.test(t)) return is("order_status");
+  if (/\b(same as last time|same again|repeat (my )?(last )?order|reorder|re-order|the usual|order again)\b/.test(t)) return is("reorder");
+  if (/\b(my orders?|order status|where(?:'s| is) my (order|delivery)|is my order ready|track (my )?order)\b/.test(t)) return is("order_status");
   if (/\b(my balance|how much do i owe|my account|my invoices|my points|loyalty points)\b/.test(t)) return is("my_account");
 
   const add = /^(?:add|i want|i need|order|buy|ke batla)\s+(\d+(?:\.\d+)?)\s*(?:x\s*)?(?:bags?|pcs|pieces|units)?\s*(?:of\s+)?(.+)$/.exec(t);
@@ -119,7 +122,7 @@ async function sendMenu(ctx: Context, intro?: string): Promise<void> {
   await ctx.reply({
     type: "buttons",
     body: intro ? `${intro}\n\n${welcome}` : welcome,
-    footer: "Type “cart”, “my orders” or “my account” any time",
+    footer: "Type “cart”, “my orders”, “same as last time” or “my account”",
     buttons: [
       { id: IDS.browse, title: "Browse products" },
       { id: IDS.quote, title: "Request a quote" },
@@ -140,6 +143,37 @@ async function sendProductList(ctx: Context, products: ShopProduct[], body: stri
     button: "Choose product",
     sections: [{ rows: shown.map((p) => ({ id: IDS.product(p.id), title: p.name, description: `${formatPula(p.price)} / ${p.unit} · ${p.available > 0 ? "in stock" : "out of stock"}` })) }],
   });
+}
+
+/** An out-of-stock product: offer to tell them when it's back (or order anyway; the shop confirms). */
+async function outOfStock(ctx: Context, p: ProductMatch): Promise<void> {
+  await ctx.reply({
+    type: "buttons",
+    body: `*${p.name}*: ${formatPula(p.price)} / ${p.unit}\n❌ Out of stock right now.${ctx.repo.requestStockAlert ? "\n\nWant a message as soon as it's back?" : ""}`,
+    buttons: [
+      ...(ctx.repo.requestStockAlert ? [{ id: IDS.notify(p.id), title: "🔔 Tell me when it's in" }] : []),
+      { id: `add:${p.id}`, title: "🛒 Order anyway" },
+      { id: IDS.browse, title: "Browse products" },
+    ],
+  });
+}
+
+const isOut = (p: ProductMatch) => p.trackStock && p.available <= 0;
+
+async function reorder(ctx: Context, customer: Customer): Promise<void> {
+  const last = ctx.repo.lastPurchase ? await ctx.repo.lastPurchase(ctx.business.id, customer.id) : null;
+  if (!last || last.items.length === 0) {
+    await ctx.reply({ type: "buttons", body: "I couldn't find an earlier order to repeat. What would you like?", buttons: [{ id: IDS.browse, title: "Browse products" }] });
+    return;
+  }
+  const cart = await ctx.repo.cart(ctx.business.id, customer.id);
+  for (const item of last.items) {
+    const current = cart.find((l) => l.productId === item.productId)?.qty ?? 0;
+    await ctx.repo.cartSet(ctx.business.id, customer.id, item.productId, current + item.qty);
+  }
+  await clearFlow(ctx);
+  // the cart shows today's prices and stock, so nothing old is promised
+  await showCart(ctx, customer, `🔁 Same as your order *${last.ref}* (${new Date(last.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}), at today's prices:`);
 }
 
 async function askQuantity(ctx: Context, p: ProductMatch): Promise<void> {
@@ -322,15 +356,56 @@ async function placeOrder(ctx: Context, customer: Customer) {
   });
 }
 
+const OPEN: OrderInfo["status"][] = ["pending_approval", "confirmed", "ready", "out_for_delivery"];
+
+/** What happens next for an open order, in plain words. */
+function nextStep(o: OrderInfo): string {
+  switch (o.status) {
+    case "pending_approval":
+      return "The shop will confirm it here shortly.";
+    case "confirmed":
+      return o.fulfilment === "collection" ? "We'll message you when it's ready to collect." : "We'll message you when it leaves the shop.";
+    case "ready":
+      return o.fulfilment === "collection" ? "You can collect it now. 🏪" : "It's packed and waiting for the driver.";
+    case "out_for_delivery":
+      return `${o.driverName ? `${o.driverName} is` : "Our driver is"} on the way${o.deliveryArea ? ` to ${o.deliveryArea}` : ""}. 🚚`;
+    default:
+      return "";
+  }
+}
+
+/** "Where's my order?": the latest open order in full, then a short history. */
 async function showOrders(ctx: Context, customer: Customer) {
-  const orders = await ctx.repo.customerOrders(customer.id, 3);
+  const orders = await ctx.repo.customerOrders(customer.id, 5);
   if (orders.length === 0) {
     await ctx.reply({ type: "buttons", body: "You haven't placed any orders yet.", buttons: [{ id: IDS.browse, title: "Browse products" }] });
     return;
   }
+  const open = orders.find((o) => OPEN.includes(o.status));
+  const others = orders.filter((o) => o !== open).slice(0, 3);
+  const body = [
+    ...(open
+      ? [
+          `📦 *${open.orderNo}* · ${formatPula(open.total)}${open.paidOnline ? " · paid ✅" : ""}`,
+          STATUS_LABEL[open.status],
+          ...open.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`),
+          open.fulfilment === "collection" ? "🏪 Collection from the shop" : `🚚 Delivery${open.deliveryArea ? ` to ${open.deliveryArea}` : ""}`,
+          "",
+          nextStep(open),
+        ]
+      : ["You have no open orders right now."]),
+    ...(others.length
+      ? ["", "*Earlier orders*", ...others.map((o) => `${o.orderNo} · ${formatPula(o.total)} · ${STATUS_LABEL[o.status]}${o.rejectReason ? ` (${o.rejectReason})` : ""}`)]
+      : []),
+  ].join("\n");
   await ctx.reply({
-    type: "text",
-    text: ["📦 *Your recent orders*", "", ...orders.map((o) => `*${o.orderNo}* · ${formatPula(o.total)}\n${STATUS_LABEL[o.status]}${o.rejectReason ? ` (${o.rejectReason})` : ""}`)].join("\n"),
+    type: "buttons",
+    body,
+    buttons: [
+      ...(ctx.repo.lastPurchase ? [{ id: IDS.reorder, title: "🔁 Order the same" }] : []),
+      { id: IDS.browse, title: "Browse products" },
+      { id: IDS.human, title: "Talk to a person" },
+    ],
   });
 }
 
@@ -412,8 +487,22 @@ export async function handleStore(ctx: Context): Promise<void> {
         await clearFlow(ctx);
         return showCart(ctx, customer, `Added ${fmtQty(state.pendingQty)} × ${p.name}.`);
       }
+      if (id.startsWith("prod:") && isOut(p)) return outOfStock(ctx, p);
       return askQuantity(ctx, p);
     }
+    if (id.startsWith("notify:")) {
+      const p = await repo.productById(business.id, id.slice(7));
+      if (!p || !repo.requestStockAlert) return sendMenu(ctx, "Sorry, that product isn't available any more.");
+      if (!isOut(p)) return askQuantity(ctx, p); // it came back in the meantime
+      const created = await repo.requestStockAlert(business.id, customer.id, p.id);
+      return ctx.reply({
+        type: "text",
+        text: created
+          ? `🔔 Done! We'll message you here as soon as *${p.name}* is back in stock.`
+          : `🔔 You're already on the list for *${p.name}*. We'll message you as soon as it's back.`,
+      });
+    }
+    if (id === IDS.reorder) return reorder(ctx, customer);
     if (id === IDS.cart) return showCart(ctx, customer);
     if (id === IDS.emptyCart) {
       for (const l of await repo.cart(business.id, customer.id)) await repo.cartSet(business.id, customer.id, l.productId, 0);
@@ -505,6 +594,8 @@ export async function handleStore(ctx: Context): Promise<void> {
       return startCheckout(ctx, customer, it);
     case "order_status":
       return showOrders(ctx, customer);
+    case "reorder":
+      return reorder(ctx, customer);
     case "my_account":
       return showAccount(ctx, customer);
     case "request_quote":
@@ -544,6 +635,10 @@ export async function handleStore(ctx: Context): Promise<void> {
           continue;
         }
         if (it.intent === "add_to_cart" && one) return askQuantity(ctx, one);
+        if (one && isOut(one)) {
+          await outOfStock(ctx, one);
+          continue;
+        }
         if (one) {
           await ctx.reply({
             type: "buttons",

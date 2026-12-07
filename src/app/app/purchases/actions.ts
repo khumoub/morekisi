@@ -1,4 +1,5 @@
 "use server";
+import { stockAlertsAfterResponse } from "@/lib/crm/stock-alerts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
@@ -90,6 +91,7 @@ export async function receivePO(form: FormData): Promise<void> {
     if (Number.isFinite(n) && n >= 0) received[k.slice(5)] = n;
   }
   const { error } = await adminClient().rpc("receive_purchase_order", { p_po: po.id, p_user: current.userId, p_received: received });
+  if (!error) stockAlertsAfterResponse(current.businessId);
   if (error) return back(error.message, `/app/purchases/${po.id}`);
   revalidatePath("/app/products");
   back(`${po.po_no} received. Stock and cost prices are updated.`, `/app/purchases/${po.id}`);

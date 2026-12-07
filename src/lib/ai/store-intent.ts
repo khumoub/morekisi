@@ -15,6 +15,7 @@ export const STORE_INTENTS = [
   "view_cart", // "what's in my cart", "my order so far"
   "checkout", // "that's all", "I want to order", "deliver it"
   "order_status", // "where is my order", "is it ready?"
+  "reorder", // "same as last time", "repeat my last order"
   "my_account", // "how much do I owe", "my balance", "my invoices"
   "request_quote", // "can I get a quotation", "quote me for…"
   "talk_to_human", // "let me talk to someone", "call me"
@@ -70,6 +71,7 @@ Intents:
 - view_cart: wants to see what they have chosen so far.
 - checkout: finished choosing and wants to place the order, or says how they want it ("deliver to Tlokweng", "I'll collect").
 - order_status: asks about an order they already placed.
+- reorder: wants the same items as their last order again ("same as last time", "repeat my order", "the usual").
 - my_account: asks what they owe, their balance, or invoices.
 - request_quote: wants a formal quotation.
 - talk_to_human: wants a person, a call, or is upset/complaining.

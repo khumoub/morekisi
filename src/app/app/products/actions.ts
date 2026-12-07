@@ -1,4 +1,5 @@
 "use server";
+import { stockAlertsAfterResponse } from "@/lib/crm/stock-alerts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -158,6 +159,7 @@ export async function adjustStock(_prev: ActionResult, form: FormData): Promise<
     created_by: session.current.userId,
   });
   if (mErr) return { error: mErr.message };
+  if (diff > 0) stockAlertsAfterResponse(session.current.businessId);
   revalidatePath(`/app/products/${productId}`);
   return { success: `Stock ${diff > 0 ? "increased" : "reduced"} by ${Math.abs(diff)}.` };
 }
@@ -173,6 +175,7 @@ export async function importProducts(rows: ImportRow[]): Promise<{ error?: strin
     p_rows: toImportPayload(rows),
   });
   if (error) return { error: error.message };
+  stockAlertsAfterResponse(session.current.businessId);
   revalidatePath("/app/products");
   return data as { created: number; updated: number };
 }

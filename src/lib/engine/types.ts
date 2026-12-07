@@ -202,7 +202,33 @@ export interface StockLevel {
 }
 
 /** Everything the engine needs from the database. Implemented with Supabase in `supabase-repo.ts`. */
+/** A customer waiting for a product that's available again. */
+export interface StockAlert {
+  alertId: string;
+  customerId: string;
+  customerName: string;
+  waId: string;
+  lastInboundAt: string | null;
+  productId: string;
+  productName: string;
+  unit: string;
+  price: number;
+}
+
+/** What a customer bought last (order or sale), for "same as last time". */
+export interface LastPurchase {
+  ref: string; // ORD-00012 / INV-00034
+  date: string;
+  items: { productId: string; name: string; qty: number }[];
+}
+
 export interface Repo {
+  /** "🔔 Tell me when it's in": false when they already asked for this product. */
+  requestStockAlert?(businessId: string, customerId: string, productId: string): Promise<boolean>;
+  dueStockAlerts?(businessId: string): Promise<StockAlert[]>;
+  markStockAlertsNotified?(alertIds: string[]): Promise<void>;
+  /** The customer's most recent WhatsApp order or purchase with products still sold. */
+  lastPurchase?(businessId: string, customerId: string): Promise<LastPurchase | null>;
   /** Counts one AI request against the shop's monthly allowance. */
   recordAiUsage?(businessId: string): Promise<void>;
   findAccount(phoneNumberId: string): Promise<{ business: Business; account: WaAccount } | null>;

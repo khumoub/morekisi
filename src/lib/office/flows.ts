@@ -1,3 +1,4 @@
+import { notifyBackInStock } from "@/lib/store/back-in-stock";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { Context, PaymentMethod, ProductMatch } from "@/lib/engine/types";
 import { alertStaff } from "@/lib/engine/alerts";
@@ -1228,9 +1229,18 @@ Not saved: ${notDone.join(", ")}. Please send those again.`,
       }
     }
     const levels = await repo.stockLevels(draft.lines.map((l) => l.product!.id));
+    // Customers waiting for these products get their "back in stock" message now
+    const alerted = await notifyBackInStock(repo, ctx.sendTo, business, ctx.now).catch((err) => {
+      console.error("back-in-stock alerts failed", err);
+      return null;
+    });
     await ctx.reply({
       type: "text",
-      text: ["✅ Stock updated:", ...levels.map((s) => `• ${s.name}: ${fmtQty(s.available)} ${s.unit} available`)].join("\n"),
+      text: [
+        "✅ Stock updated:",
+        ...levels.map((s) => `• ${s.name}: ${fmtQty(s.available)} ${s.unit} available`),
+        ...(alerted?.sent ? [`🔔 Told ${alerted.sent} waiting customer${alerted.sent === 1 ? "" : "s"} it's back in stock.`] : []),
+      ].join("\n"),
     });
   } catch (err) {
     console.error("execute failed", draft.kind, err);

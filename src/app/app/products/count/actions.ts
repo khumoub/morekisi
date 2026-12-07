@@ -1,4 +1,5 @@
 "use server";
+import { stockAlertsAfterResponse } from "@/lib/crm/stock-alerts";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
@@ -23,5 +24,6 @@ export async function submitCount(_prev: ActionResult, form: FormData): Promise<
     p_branch: String(form.get("branch_id") ?? "") || null,
   });
   if (error) return { error: error.message };
+  stockAlertsAfterResponse(current.businessId);
   redirect(`/app/products/count?done=${encodeURIComponent((data as { id: string }).id)}`);
 }

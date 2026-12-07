@@ -300,3 +300,47 @@ describe("WhatsApp usernames on the real database", () => {
     await db.from("business_users").update({ wa_user_id: null }).eq("phone", `+${OWNER}`);
   });
 });
+
+describe("back-in-stock alerts and reorders on the real database", () => {
+  it("a waiting customer is messaged once when stock arrives, and can repeat their last order", async () => {
+    const { data: seed } = await db.from("products").select("business_id").eq("sku", "NAIL75").single();
+    const name = `Wheelbarrow Test ${run}`;
+    const { data: p, error } = await db
+      .from("products")
+      .insert({ business_id: seed!.business_id, sku: `WB${run}`, name, unit: "each", sell_price: 65000, show_in_shop: true })
+      .select("id")
+      .single();
+    expect(error).toBeNull();
+
+    const buyer = `2677${(run + 11) % 10_000_000}`.padEnd(11, "2");
+    await say(buyer, { kind: "list", id: `prod:${p!.id}`, title: name });
+    expect(lastText()).toContain("Out of stock right now");
+    await say(buyer, { kind: "button", id: `notify:${p!.id}`, title: "🔔 Tell me" });
+    expect(lastText()).toContain("We'll message you here");
+    await say(buyer, { kind: "button", id: `notify:${p!.id}`, title: "🔔 Tell me" });
+    expect(lastText()).toContain("already on the list");
+
+    const receive = `received 5 wheelbarrows (${run})`;
+    const ai = new FakeAI({ [receive]: { intent: "stock_in", items: [{ product: name, qty: 5, unit_price: 400 }], supplier: null } });
+    await say(STAFF, receive, ai);
+    await say(STAFF, "ok", ai);
+    expect(lastText()).toContain("🔔 Told 1 waiting customer");
+    const alerts = sent.filter((x) => x.to === buyer && JSON.stringify(x.msg).includes("Good news"));
+    expect(alerts).toHaveLength(1);
+    const { data: rows } = await db.from("stock_alerts").select("notified_at").eq("product_id", p!.id);
+    expect(rows).toHaveLength(1);
+    expect(rows![0].notified_at).not.toBeNull();
+
+    // order it, then "same as last time" puts it back in the cart
+    await say(buyer, { kind: "button", id: `add:${p!.id}`, title: "🛒 Order now" });
+    await say(buyer, "1");
+    await say(buyer, { kind: "button", id: "co:start", title: "✅ Checkout" });
+    await say(buyer, { kind: "button", id: "co:collect", title: "🏪 Collect" });
+    await say(buyer, { kind: "button", id: "co:place", title: "✅ Place order" });
+    await say(buyer, "where's my order?");
+    expect(lastText()).toContain(`1 × ${name}`);
+    await say(buyer, "same as last time");
+    expect(lastText()).toMatch(/🔁 Same as your order \*ORD-\d{5}\*/);
+    expect(lastText()).toContain(`1 × ${name} @ P650.00`);
+  });
+});
