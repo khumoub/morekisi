@@ -8,6 +8,8 @@ import { userClient } from "@/lib/db/user";
 import { parseDeliveryAreas } from "@/lib/delivery-areas";
 import { parsePula } from "@/lib/money";
 import { toE164 } from "@/lib/phone";
+import { publishCheckoutFlow } from "@/lib/whatsapp/flows";
+import { tokenFor } from "@/lib/whatsapp/tokens";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
@@ -176,6 +178,38 @@ export async function disconnectWhatsApp(): Promise<ActionResult> {
   if (error) return { error: error.message };
   revalidatePath("/app", "layout");
   return { success: "WhatsApp disconnected. Messages to the number will no longer be answered." };
+}
+
+// ───────────────────────── WhatsApp Flows (checkout form) ─────────────────────────
+export async function createCheckoutFlow(): Promise<ActionResult> {
+  const { current } = await requireRole("owner");
+  const admin = adminClient();
+  const { data: account } = await admin.from("wa_accounts").select("phone_number_id, waba_id").eq("business_id", current.businessId).eq("active", true).maybeSingle();
+  if (!account) return { error: "Connect a WhatsApp number first." };
+  let flowId: string;
+  try {
+    flowId = await publishCheckoutFlow({
+      wabaId: account.waba_id,
+      accessToken: await tokenFor(admin, account.phone_number_id, process.env.WHATSAPP_ACCESS_TOKEN),
+      apiVersion: process.env.WHATSAPP_API_VERSION ?? "v23.0",
+    });
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+  const { error } = await (await userClient()).rpc("set_checkout_flow", { p_business: current.businessId, p_flow_id: flowId });
+  if (error) return { error: error.message };
+  revalidatePath("/app/settings/whatsapp");
+  return { success: "Checkout form published. Customers now see it when they check out." };
+}
+
+export async function saveCheckoutFlow(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const { current } = await requireRole("owner");
+  const flowId = str(form, "flow_id");
+  if (flowId && !/^[A-Za-z0-9_-]{1,64}$/.test(flowId)) return { error: "The Flow ID is the number shown in WhatsApp Manager → Flows." };
+  const { error } = await (await userClient()).rpc("set_checkout_flow", { p_business: current.businessId, p_flow_id: flowId });
+  if (error) return { error: error.message };
+  revalidatePath("/app/settings/whatsapp");
+  return { success: flowId ? "Checkout form saved." : "Checkout form turned off. The bot asks the checkout questions one by one." };
 }
 
 // ───────────────────────── Facebook Messenger & Instagram ─────────────────────────

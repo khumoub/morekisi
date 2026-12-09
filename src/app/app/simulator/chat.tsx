@@ -43,7 +43,7 @@ export function SimulatorChat({ aiLabel, myName }: { aiLabel: string; myName: st
   function send(content: InboundContent) {
     setError(null);
     // Show the message straight away, like WhatsApp does
-    const label = content.kind === "text" ? content.text : content.kind === "button" || content.kind === "list" ? content.title : "";
+    const label = content.kind === "text" ? content.text : content.kind === "button" || content.kind === "list" ? content.title : content.kind === "flow" ? "📝 Form sent" : "";
     setMessages((m) => [...m, { id: -Date.now(), direction: "in", text: label, payload: null, at: new Date().toISOString() }]);
     startTransition(async () => {
       const res = await simSend(as, content);

@@ -22,6 +22,7 @@ function outboundText(msg: OutboundMessage): string {
     case "buttons":
     case "list":
     case "location_request":
+    case "flow":
       return msg.body;
     case "document":
       return `[document ${msg.filename}]`;
@@ -113,7 +114,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       const { data, error } = await db
         .from("wa_accounts")
         .select(
-          "phone_number_id, token_secret_id, businesses(id, name, welcome_message, plan, status, trial_ends_at, paid_until, plans(ai_calls))",
+          "phone_number_id, token_secret_id, checkout_flow_id, businesses(id, name, welcome_message, plan, status, trial_ends_at, paid_until, plans(ai_calls))",
         )
         .eq("phone_number_id", phoneNumberId)
         .eq("active", true)
@@ -150,6 +151,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
           welcomeMessage: b.welcome_message,
           paused: access.blocked,
           aiAllowed: aiAllowed(used, aiLimit),
+          checkoutFlowId: (data.checkout_flow_id as string | null) ?? null,
         },
         account: { phoneNumberId: data.phone_number_id, tokenSecretId: data.token_secret_id },
       };

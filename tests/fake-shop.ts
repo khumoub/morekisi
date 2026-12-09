@@ -68,7 +68,7 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -162,7 +162,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
     async findAccount(id) {
       return id === "SHOP_NUMBER"
         ? {
-            business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed },
+            business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed, checkoutFlowId: opts.checkoutFlowId ?? null },
             account: { phoneNumberId: id, tokenSecretId: null },
           }
         : null;

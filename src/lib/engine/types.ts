@@ -14,6 +14,8 @@ export interface Business {
   paused?: boolean;
   /** False once the shop has used its monthly AI allowance (the bot falls back to simple commands). */
   aiAllowed?: boolean;
+  /** The shop's published WhatsApp Flow for checkout details; null → ask step by step. */
+  checkoutFlowId?: string | null;
 }
 
 export interface WaAccount {

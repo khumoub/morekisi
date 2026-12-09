@@ -3,7 +3,7 @@ import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Field, Input, Notice, PageHeader } from "@/components/ui";
-import { connectWhatsApp, disconnectWhatsApp } from "../actions";
+import { connectWhatsApp, createCheckoutFlow, disconnectWhatsApp, saveCheckoutFlow } from "../actions";
 
 export const metadata = { title: "WhatsApp · Morekisi" };
 
@@ -12,7 +12,7 @@ export default async function WhatsAppPage() {
   const db = await userClient();
   const { data: account } = await db
     .from("wa_accounts")
-    .select("phone_number_id, waba_id, display_phone, token_secret_id, created_at")
+    .select("phone_number_id, waba_id, display_phone, token_secret_id, checkout_flow_id, created_at")
     .eq("business_id", current.businessId)
     .eq("active", true)
     .maybeSingle();
@@ -56,6 +56,29 @@ export default async function WhatsAppPage() {
             </Card>
           ) : (
             <Notice>No WhatsApp number connected yet. Customers and staff can&apos;t reach your shop until you connect one.</Notice>
+          )}
+
+          {account && (
+            <Card>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <h2 className="font-semibold">Checkout form</h2>
+                {account.checkout_flow_id ? <Badge tone="green">on</Badge> : <Badge>off</Badge>}
+              </div>
+              <p className="mb-4 text-sm text-neutral-500">
+                A WhatsApp form (a WhatsApp Flow) that asks for delivery or collection, the area and the address on one screen, instead of three
+                questions. Delivery fees still come from your delivery areas under Settings. When it&apos;s off, the bot asks step by step.
+              </p>
+              {!account.checkout_flow_id && (
+                <div className="mb-4">
+                  <ActionForm action={createCheckoutFlow} submitLabel="Create the checkout form" />
+                </div>
+              )}
+              <ActionForm action={saveCheckoutFlow} submitLabel="Save">
+                <Field label="Flow ID" hint="Filled in for you when you create the form. Leave empty to turn the form off.">
+                  <Input name="flow_id" defaultValue={account.checkout_flow_id ?? ""} inputMode="numeric" autoComplete="off" />
+                </Field>
+              </ActionForm>
+            </Card>
           )}
 
           <Card>

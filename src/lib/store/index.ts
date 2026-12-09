@@ -1,4 +1,5 @@
 import { displayWaId } from "@/lib/whatsapp/inbound";
+import { checkoutFlowMessage, parseCheckoutFlowReply } from "@/lib/whatsapp/flows";
 import { interpretStore, type StoreInterpretation } from "@/lib/ai/store-intent";
 import { formatPula } from "@/lib/money";
 import { alertStaff } from "@/lib/engine/alerts";
@@ -230,6 +231,12 @@ async function startCheckout(ctx: Context, customer: Customer, it?: StoreInterpr
   if (it?.fulfilment === "collection") return chooseCollection(ctx, customer);
   if (it?.fulfilment === "delivery" || it?.place) return chooseDelivery(ctx, customer, it.place);
   await setState(ctx, { step: "checkout_fulfilment", checkout: {} });
+  if (ctx.business.checkoutFlowId) {
+    // One in-chat form instead of three questions; typing "delivery" or "collect" still works.
+    const { deliveryAreas } = await ctx.repo.shopSettings(ctx.business.id);
+    await ctx.reply(checkoutFlowMessage(ctx.business.checkoutFlowId, ctx.conversation.id, ctx.business.name, deliveryAreas));
+    return;
+  }
   await ctx.reply({
     type: "buttons",
     body: "How would you like to get your order?",
@@ -301,6 +308,24 @@ async function confirmCheckout(ctx: Context, customer: Customer) {
       { id: IDS.cancel, title: "❌ Not now" },
     ],
   });
+}
+
+async function checkoutFormAnswered(ctx: Context, customer: Customer, responseJson: string) {
+  const { deliveryAreas } = await ctx.repo.shopSettings(ctx.business.id);
+  const a = parseCheckoutFlowReply(responseJson, deliveryAreas, ctx.conversation.id);
+  if (!a.ok) {
+    // An old form (from an earlier chat) or one we can't read: start checkout again.
+    return startCheckout(ctx, customer);
+  }
+  if (a.fulfilment === "collection") {
+    await ctx.repo.setInboundText(ctx.message.messageId, "📝 Collect from the shop");
+    return chooseCollection(ctx, customer);
+  }
+  await ctx.repo.setInboundText(ctx.message.messageId, `📝 Delivery${a.area ? ` to ${a.area}` : ""}${a.address ? `: ${a.address}` : ""}`);
+  await setState(ctx, { checkout: { fulfilment: "delivery", area: a.area, fee: a.fee, address: a.address } });
+  // No address typed: ask for it (they can share their location instead).
+  if (!a.address) return askAddress(ctx);
+  return confirmCheckout(ctx, customer);
 }
 
 async function placeOrder(ctx: Context, customer: Customer) {
@@ -544,6 +569,9 @@ export async function handleStore(ctx: Context): Promise<void> {
     }
     return sendMenu(ctx);
   }
+
+  // 2b. The checkout form (WhatsApp Flow) was submitted
+  if (c.kind === "flow") return checkoutFormAnswered(ctx, customer, c.responseJson);
 
   if (c.kind === "audio") return ctx.reply({ type: "text", text: "🎙️ Sorry, I couldn't listen to that voice note. Please type your message 🙏" });
   if (c.kind !== "text") return sendMenu(ctx);

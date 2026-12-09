@@ -89,6 +89,26 @@ export function BotMessage({
           ))}
         </div>
       )}
+      {p?.type === "flow" && (
+        <div className="mt-1">
+          <button
+            onClick={() => setListOpen((o) => !o)}
+            className="w-full rounded-lg bg-white px-3 py-2 text-sm font-medium text-sky-700 shadow-sm hover:bg-sky-50 dark:bg-neutral-800 dark:text-sky-400"
+          >
+            ▤ {p.cta}
+          </button>
+          {listOpen && (
+            <FlowForm
+              flow={p}
+              disabled={disabled || !onReply}
+              onSubmit={(responseJson) => {
+                setListOpen(false);
+                onReply?.({ kind: "flow", responseJson });
+              }}
+            />
+          )}
+        </div>
+      )}
       {p?.type === "list" && (
         <div className="mt-1">
           <button
@@ -121,3 +141,63 @@ export function BotMessage({
   );
 }
 
+
+type FlowMessage = Extract<OutboundMessage, { type: "flow" }>;
+
+/**
+ * Stands in for the WhatsApp Flow screen in the simulator: the checkout form's fields, answered
+ * the way WhatsApp would (response_json with the flow_token and the form's payload).
+ */
+function FlowForm({ flow, disabled, onSubmit }: { flow: FlowMessage; disabled: boolean; onSubmit: (responseJson: string) => void }) {
+  const areas = (flow.data?.areas as { id: string; title: string; description?: string }[] | undefined) ?? [];
+  const [fulfilment, setFulfilment] = useState<"delivery" | "collection" | "">("");
+  const [area, setArea] = useState("");
+  const [address, setAddress] = useState("");
+  const field = "w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-600 dark:bg-neutral-900";
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!fulfilment) return;
+        onSubmit(JSON.stringify({ flow_token: flow.flowToken, fulfilment, ...(area && { area }), ...(address.trim() && { address: address.trim() }) }));
+      }}
+      className="mt-1 space-y-3 rounded-lg bg-white p-3 text-sm shadow-sm dark:bg-neutral-800"
+    >
+      <p className="font-semibold">Delivery details</p>
+      <fieldset className="space-y-1">
+        <legend className="mb-1 text-xs text-neutral-500">Delivery or collection</legend>
+        {(
+          [
+            ["delivery", "Delivery"],
+            ["collection", "Collect from the shop"],
+          ] as const
+        ).map(([v, label]) => (
+          <label key={v} className="flex items-center gap-2">
+            <input type="radio" name="fulfilment" value={v} checked={fulfilment === v} onChange={() => setFulfilment(v)} /> {label}
+          </label>
+        ))}
+      </fieldset>
+      {flow.data?.has_areas === true && (
+        <label className="block">
+          <span className="mb-1 block text-xs text-neutral-500">Delivery area</span>
+          <select value={area} onChange={(e) => setArea(e.target.value)} className={field}>
+            <option value="">Choose…</option>
+            {areas.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.title}
+                {a.description ? ` (${a.description})` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className="block">
+        <span className="mb-1 block text-xs text-neutral-500">Delivery address</span>
+        <textarea value={address} onChange={(e) => setAddress(e.target.value)} rows={2} maxLength={300} className={field} />
+      </label>
+      <button disabled={disabled || !fulfilment} className="w-full rounded-full bg-emerald-700 py-2 font-medium text-white disabled:opacity-50">
+        Continue
+      </button>
+    </form>
+  );
+}

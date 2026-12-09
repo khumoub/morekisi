@@ -30,6 +30,7 @@ export const LIMITS = {
   rowTitle: 24,
   rowDescription: 72,
   sectionTitle: 24,
+  flowCta: 30,
   id: 200,
 } as const;
 
@@ -40,6 +41,8 @@ export type OutboundMessage =
   /** A document by public `link`, or by `id` from uploadMedia (preferred: no public URL needed). */
   | { type: "document"; link?: string; id?: string; filename: string; caption?: string }
   | { type: "location_request"; body: string }
+  /** Opens a WhatsApp Flow (an in-chat form); the answers come back as an inbound "flow" message. */
+  | { type: "flow"; body: string; cta: string; flowId: string; flowToken: string; screen: string; data?: Record<string, unknown>; header?: string; footer?: string }
   | { type: "template"; name: string; language: string; components?: TemplateComponent[]; category?: TemplateCategory };
 
 /** Meta's pricing category of an approved template (for usage counting only; not sent to Meta). */
@@ -152,6 +155,29 @@ export function buildPayload(to: string, msg: OutboundMessage): Record<string, u
           type: "location_request_message",
           body: { text: fit(msg.body, LIMITS.bodyText) },
           action: { name: "send_location" },
+        },
+      };
+
+    case "flow":
+      return {
+        ...base,
+        type: "interactive",
+        interactive: {
+          type: "flow",
+          ...(msg.header && { header: { type: "text", text: fit(msg.header, 60) } }),
+          body: { text: fit(msg.body, LIMITS.bodyText) },
+          ...(msg.footer && { footer: { text: fit(msg.footer, 60) } }),
+          action: {
+            name: "flow",
+            parameters: {
+              flow_message_version: "3",
+              flow_token: msg.flowToken,
+              flow_id: msg.flowId,
+              flow_cta: fit(msg.cta, LIMITS.flowCta),
+              flow_action: "navigate",
+              flow_action_payload: { screen: msg.screen, ...(msg.data && { data: msg.data }) },
+            },
+          },
         },
       };
 
