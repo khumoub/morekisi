@@ -77,8 +77,8 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string; businessType?: BusinessType; services?: ServiceInfo[]; bookable?: string[]; hours?: WeekHours; paymentDetails?: string; country?: Country } = {}) {
-  const sent: { to: string; msg: OutboundMessage }[] = [];
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string; businessType?: BusinessType; services?: ServiceInfo[]; bookable?: string[]; hours?: WeekHours; paymentDetails?: string; country?: Country; ownNumber?: boolean; otherBusinesses?: string[] } = {}) {
+  const sent: { to: string; msg: OutboundMessage; via?: string }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
   const conversations = new Map<string, Conversation>();
@@ -120,6 +120,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const paymentLinks: { kind: string; amount: number; targetId: string | null }[] = [];
   const laybys: (LaybyInfo & { lines: { productId: string; qty: number; unitPrice: number }[] })[] = [];
 
+  const officeChoices = new Map<string, string>();
+  const business = () => ({ id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed, checkoutFlowId: opts.checkoutFlowId ?? null, businessType: opts.businessType ?? "retail", country: opts.country }) as const;
   const products: Product[] = [
     { id: "p1", name: "Cement 42.5N 50kg", unit: "bag", price: 9500, tradePrice: 8800, onHand: 54, available: 54, reorderLevel: 50, trackStock: true, showInShop: true },
     { id: "p2", name: "Cement 32.5N 50kg", unit: "bag", price: 8900, onHand: 100, available: 100, reorderLevel: 20, trackStock: true, showInShop: true },
@@ -183,12 +185,27 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       usage.aiCalls += 1;
     },
     async findAccount(id) {
-      return id === "SHOP_NUMBER"
-        ? {
-            business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed, checkoutFlowId: opts.checkoutFlowId ?? null, businessType: opts.businessType ?? "retail", country: opts.country },
-            account: { phoneNumberId: id, tokenSecretId: null },
-          }
-        : null;
+      return id === "SHOP_NUMBER" && opts.ownNumber !== false ? { business: business(), account: { phoneNumberId: id, tokenSecretId: null } } : null;
+    },
+    async staffMemberships(phone) {
+      const s = phone ? staff[phone] : undefined;
+      if (!s) return [];
+      const others = s.role === "owner" ? (opts.otherBusinesses ?? []).map((name, i) => ({ business: { ...business(), id: `b${i + 2}`, name }, staff: s })) : [];
+      return [{ business: business(), staff: s }, ...others];
+    },
+    async officeChoice(waId) {
+      return officeChoices.get(waId) ?? null;
+    },
+    async setOfficeChoice(waId, businessId) {
+      officeChoices.set(waId, businessId);
+    },
+    async businessAccount() {
+      return opts.ownNumber === false ? null : { phoneNumberId: "SHOP_NUMBER", tokenSecretId: null };
+    },
+    async createQuickProduct(_b, name, price) {
+      const p: Product = { id: `p${products.length + 1}`, name, unit: "each", price, onHand: 0, available: 0, reorderLevel: 0, trackStock: false, showInShop: false };
+      products.push(p);
+      return p;
     },
     async logInbound(_b, msg) {
       if (seen.has(msg.messageId)) return false;
@@ -811,9 +828,9 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   let n = 0;
   /** `who`: as a WhatsApp-username user — `phone: null` hides the number, `userId` is their user id. */
-  const say = async (from: string, content: InboundContent | string, who: { phone?: string | null; userId?: string } = {}) => {
+  const say = async (from: string, content: InboundContent | string, who: { phone?: string | null; userId?: string } = {}, phoneNumberId = "SHOP_NUMBER") => {
     const msg: InboundMessage = {
-      phoneNumberId: "SHOP_NUMBER",
+      phoneNumberId,
       from,
       ...("phone" in who && { phone: who.phone }),
       ...(who.userId && { userId: who.userId }),
@@ -829,8 +846,9 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
         ai: opts.ai ?? null,
         stt: opts.stt ?? null,
         now: () => clock,
-        messengerFor: () => ({
-          send: async (to, out) => (sent.push({ to, msg: out }), { ok: true, messageId: `o${n}` }),
+        officeNumberId: "OFFICE_NUMBER",
+        messengerFor: (account) => ({
+          send: async (to, out) => (sent.push({ to, msg: out, via: account.phoneNumberId }), { ok: true, messageId: `o${n}` }),
           downloadMedia: async (mediaId) =>
             mediaId === "missing" ? null : mediaId.startsWith("img") ? { data: Buffer.from(`image:${mediaId}`), mimeType: "image/jpeg" } : { data: Buffer.from(`audio:${mediaId}`), mimeType: "audio/ogg" },
           sendFile: async (to, file, caption) => (files.push({ to, filename: file.filename, data: file.data, caption }), { ok: true, messageId: `f${n}` }),
@@ -841,6 +859,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
     return { outcome, msg };
   };
   const tap = (from: string, id: string, title = id) => say(from, { kind: "button", id, title });
+  /** A message to the Morekisi office number instead of the shop's own number. */
+  const office = (from: string, content: InboundContent | string) => say(from, content, {}, "OFFICE_NUMBER");
   const pick = (from: string, id: string, title = id) => say(from, { kind: "list", id, title });
 
   const textOf = (m: OutboundMessage) => (m.type === "text" ? m.text : "body" in m ? m.body : "");
@@ -850,5 +870,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, bookings, jobs, paymentTargets, groupMembers, paymentProofs, proofPayments, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
+  return { repo, office, officeChoices, bookings, jobs, paymentTargets, groupMembers, paymentProofs, proofPayments, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
 }

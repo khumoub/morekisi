@@ -344,6 +344,15 @@ export interface Repo {
   /** Counts one AI request against the shop's monthly allowance. */
   recordAiUsage?(businessId: string): Promise<void>;
   findAccount(phoneNumberId: string): Promise<{ business: Business; account: WaAccount } | null>;
+  /** The Morekisi office number: every business where this person is active staff (by phone, or WhatsApp user id). */
+  staffMemberships?(phoneE164: string | null, userId: string | null): Promise<{ business: Business; staff: StaffUser }[]>;
+  /** Which business someone working in several chose on the office number. */
+  officeChoice?(waId: string): Promise<string | null>;
+  setOfficeChoice?(waId: string, businessId: string): Promise<void>;
+  /** The shop's own connected WhatsApp number, if any. */
+  businessAccount?(businessId: string): Promise<WaAccount | null>;
+  /** A product added from a WhatsApp sale ("sold 2 bread at 10"): not stock-tracked until stock is received. */
+  createQuickProduct?(businessId: string, name: string, price: number): Promise<ProductMatch>;
   /** Stores the inbound message. Returns false if this message id was already processed (Meta retries). */
   logInbound(businessId: string, msg: InboundMessage, party: Party | null, conversationId?: string): Promise<boolean>;
   /**

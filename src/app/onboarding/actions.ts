@@ -22,5 +22,6 @@ export async function createBusiness(_prev: ActionResult, form: FormData): Promi
   if (error) return { error: error.message };
 
   (await cookies()).set(BUSINESS_COOKIE, data as string, { path: "/", httpOnly: true, sameSite: "lax" });
-  redirect("/app");
+  // Straight to the welcome screen: send your first sale on WhatsApp and install the app
+  redirect("/app/start");
 }

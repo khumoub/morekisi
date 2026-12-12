@@ -82,6 +82,7 @@ type ExpenseMethod = Exclude<PaymentMethod, "credit" | "layby" | "loyalty">;
 
 type Step =
   | { stage: "choose_product"; index: number; options: ResolvedProduct[] }
+  | { stage: "add_product"; index: number; name: string; price: number }
   | { stage: "choose_customer"; options: { id: string; name: string }[] }
   | { stage: "need_customer" }
   | { stage: "need_expense_amount" }
@@ -423,10 +424,27 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
         continue;
       }
       if (matches.length === 0) {
+        // Owners and managers can add what they sell straight from the chat, at the price they said
+        const canAdd = (draft.kind === "sale" || draft.kind === "quote") && ctx.party.kind === "staff" && ["owner", "manager"].includes(ctx.party.user.role) && !!repo.createQuickProduct;
+        if (canAdd && line.unitPrice !== null) {
+          const name = productName(line.text);
+          await save(ctx, draft, { stage: "add_product", index: i, name, price: line.unitPrice });
+          await ctx.reply({
+            type: "buttons",
+            body: `*${name}* isn't in your products yet. Add it at ${formatMoney(line.unitPrice, curOf(ctx))} each and carry on?`,
+            buttons: [
+              { id: "pa:add", title: "➕ Add it" },
+              { id: "pa:no", title: "Cancel" },
+            ],
+          });
+          return;
+        }
         await clear(ctx);
         await ctx.reply({
           type: "text",
-          text: `I couldn't find *${line.text}* in your products. Check the spelling, or add it in the dashboard under Products, then send the message again.`,
+          text: canAdd
+            ? `*${line.text}* isn't in your products yet. To add it now, send it again with the price, e.g. *sold ${fmtQty(line.qty)} ${line.text} at ${curOf(ctx).symbol}10*. Or add it in the dashboard under Products.`
+            : `I couldn't find *${line.text}* in your products. Check the spelling, or add it in the dashboard under Products, then send the message again.`,
         });
         return;
       }
@@ -816,6 +834,15 @@ export async function continuePending(ctx: Context, payload: PendingPayload, exp
       return true;
     }
 
+    case "add_product": {
+      if ((buttonId !== "pa:add" && !isYes(text)) || !("lines" in draft) || !ctx.repo.createQuickProduct) return false;
+      const p = await ctx.repo.createQuickProduct(ctx.business.id, step.name, step.price);
+      draft.lines[step.index].product = toResolved(p);
+      await ctx.reply({ type: "text", text: `➕ Added *${p.name}* to your products at ${formatMoney(p.price, curOf(ctx))}. Change it any time in the dashboard under Products.` });
+      await advance(ctx, draft);
+      return true;
+    }
+
     case "choose_customer": {
       if (!("customer" in draft) || !draft.customer) return false;
       if (buttonId === "pick:new" && (draft.kind === "sale" || draft.kind === "quote" || draft.kind === "layby")) {
@@ -955,6 +982,7 @@ export function describePending(payload: PendingPayload): string {
   const s = payload.step;
   if (s.stage === "confirm") return s.summary.replace(/\n+/g, " | ");
   if (s.stage === "choose_product") return `asked which product they meant (options: ${s.options.map((o) => o.name).join("; ")})`;
+  if (s.stage === "add_product") return `offered to add the new product ${s.name} at ${s.price / 100}`;
   if (s.stage === "choose_customer") return `asked which customer they meant (options: ${s.options.map((o) => o.name).join("; ")})`;
   if (s.stage === "need_expense_amount") return "saved a receipt photo and asked how much the expense was and what for";
   return "asked for the customer's name";
@@ -1276,4 +1304,10 @@ async function sendPdf(ctx: Context, load: () => Promise<InvoiceData>, filename:
 /** Typed amounts like "P500" in a need_customer reply are not names. */
 export function looksLikeAmount(text: string, cur: Currency) {
   return parseMoney(text, cur) !== null;
+}
+
+/** "bread" → "Bread", "white bread loaf" → "White bread loaf": a tidy name for a product added from a chat. */
+export function productName(text: string): string {
+  const t = text.trim().replace(/\s+/g, " ").slice(0, 80);
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }

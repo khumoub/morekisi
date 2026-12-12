@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { Badge, Card, Notice, PageHeader } from "@/components/ui";
+import { InstallApp } from "@/components/install-app";
 
 export const metadata = { title: "Home · Morekisi" };
 
@@ -14,17 +15,19 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const db = await userClient();
   const biz = current.businessId;
 
-  const [products, lowStock, pendingOrders, customers, wa, staff] = await Promise.all([
+  const [products, lowStock, pendingOrders, customers, wa, staff, sales] = await Promise.all([
     db.from("products").select("id", { count: "exact", head: true }).eq("business_id", biz).eq("active", true),
     db.from("product_stock").select("product_id, name, available, unit").eq("business_id", biz).eq("low_stock", true).limit(8),
     db.from("orders").select("id", { count: "exact", head: true }).eq("business_id", biz).eq("status", "pending_approval"),
     db.from("customers").select("id", { count: "exact", head: true }).eq("business_id", biz),
     db.from("wa_accounts").select("display_phone").eq("business_id", biz).eq("active", true).maybeSingle(),
     db.from("business_users").select("id", { count: "exact", head: true }).eq("business_id", biz).eq("active", true),
+    db.from("sales").select("id", { count: "exact", head: true }).eq("business_id", biz),
   ]);
 
   const isOwner = hasRole(current.role, "owner");
   const steps = [
+    { done: (sales.count ?? 0) > 0, label: "Send your first sale on WhatsApp", href: "/app/start", cta: "Show me how" },
     { done: (products.count ?? 0) > 0, label: "Add your products", href: "/app/products/import", cta: "Import a spreadsheet" },
     { done: !!wa.data, label: "Connect your WhatsApp number", href: "/app/settings/whatsapp", cta: "Connect", owner: true },
     { done: (staff.count ?? 0) > 1, label: "Add your staff", href: "/app/settings/staff", cta: "Add staff", owner: true },
@@ -66,6 +69,10 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           </ul>
         </Card>
       )}
+
+      <div className="mb-6">
+        <InstallApp appUrl={`${(process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "")}/app`} />
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {stats.map((s) => {

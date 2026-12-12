@@ -61,7 +61,7 @@ select pg_temp.fails($$select pay_supplier((select id from t where k = 'biz'), (
 select pay_supplier((select id from t where k = 'biz'), (select id from t where k = 'owner'), (select id from t where k = 'sup'), 20000, 'cash', current_date, 'till', (select id from t where k = 'b2'));
 select pg_temp.eq((select outstanding from supplier_bill_balances where id = (select id from t where k = 'b2')), 36000::bigint, 'part paid');
 -- cash paid to a supplier comes out of today's expected cash
-select pg_temp.eq((select cash from expected_takings((select id from t where k = 'biz'), (now() at time zone 'Africa/Gaborone')::date)), -20000::bigint, 'cash-up expects less');
+select pg_temp.eq((select cash from expected_takings((select id from t where k = 'biz'), current_date)), -20000::bigint, 'cash-up expects less');
 
 -- Pay the supplier 6000: oldest bill (CC-881, 5000) first, then 1000 on the PO bill
 insert into t select 'batch', (select batch_id from pay_supplier((select id from t where k = 'biz'), (select id from t where k = 'owner'), (select id from t where k = 'sup'), 600000, 'eft', current_date, 'FNB 4411') limit 1);

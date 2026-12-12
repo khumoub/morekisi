@@ -79,7 +79,8 @@ export async function POST(req: NextRequest) {
 
     for (const message of messages) {
       try {
-        const outcome = await handleInbound({ repo, messengerFor, ai: getProvider(), stt: getSpeechToText() }, message);
+        const officeNumberId = env.MOREKISI_OFFICE_PHONE_NUMBER_ID ?? env.MOREKISI_PLATFORM_PHONE_NUMBER_ID ?? null;
+        const outcome = await handleInbound({ repo, messengerFor, ai: getProvider(), stt: getSpeechToText(), officeNumberId }, message);
         if (outcome !== "unknown_number" && outcome !== "duplicate") {
           await markRead(await configFor(message.phoneNumberId), message.messageId);
         }

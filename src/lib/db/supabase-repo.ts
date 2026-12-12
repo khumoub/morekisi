@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { contentText, displayWaId, isPhoneWaId, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { Earlier, PaymentTarget } from "@/lib/payments/proof-match";
-import type { BookingInfo, BusinessType, Conversation, JobInfo, ProofInfo, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { BookingInfo, Business, BusinessType, Conversation, JobInfo, ProofInfo, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role, StaffUser } from "@/lib/engine/types";
 import { localDate, normaliseHours } from "@/lib/bookings/slots";
 import { country } from "@/lib/countries";
 import { GROUP_RULE_COLS, toPosition, toRules, type Rate } from "@/lib/groups/rows";
@@ -195,57 +195,106 @@ export async function loadJobs(db: SupabaseClient, rows: Record<string, unknown>
 }
 
 /** The engine's Repo, backed by Supabase with the service-role client. */
+const BUSINESS_COLS = "id, name, welcome_message, business_type, country, plan, status, trial_ends_at, paid_until, plans(ai_calls)";
+interface BusinessRow {
+  id: string;
+  name: string;
+  welcome_message: string | null;
+  business_type: BusinessType;
+  country: string;
+  plan: string;
+  status: SubscriptionStatus;
+  trial_ends_at: string;
+  paid_until: string | null;
+  plans: { ai_calls: number | null } | null;
+}
+
 export function supabaseRepo(db: SupabaseClient): Repo {
+  /** A business as the engine needs it: paused or not, and whether its AI allowance is used up. */
+  async function toBusiness(b: BusinessRow, checkoutFlowId: string | null): Promise<Business> {
+    const access = accessFor({ plan: b.plan, status: b.status, trialEndsAt: b.trial_ends_at, paidUntil: b.paid_until });
+    const aiLimit = b.plans?.ai_calls ?? null;
+    let used = 0;
+    if (aiLimit !== null) {
+      const { data: u, error: uErr } = await db.from("usage_monthly").select("ai_calls").eq("business_id", b.id).eq("month", usageMonth()).maybeSingle();
+      if (uErr) fail("business usage", uErr);
+      used = u?.ai_calls ?? 0;
+    }
+    return {
+      id: b.id,
+      name: b.name,
+      welcomeMessage: b.welcome_message,
+      paused: access.blocked,
+      aiAllowed: aiAllowed(used, aiLimit),
+      checkoutFlowId,
+      businessType: b.business_type,
+      country: country(b.country),
+    };
+  }
+
   return {
     async findAccount(phoneNumberId) {
       const { data, error } = await db
         .from("wa_accounts")
-        .select(
-          "phone_number_id, token_secret_id, checkout_flow_id, businesses(id, name, welcome_message, business_type, country, plan, status, trial_ends_at, paid_until, plans(ai_calls))",
-        )
+        .select(`phone_number_id, token_secret_id, checkout_flow_id, businesses(${BUSINESS_COLS})`)
         .eq("phone_number_id", phoneNumberId)
         .eq("active", true)
         .maybeSingle();
       if (error) fail("findAccount", error);
       if (!data) return null;
-      const b = data.businesses as unknown as {
-        id: string;
-        name: string;
-        welcome_message: string | null;
-        business_type: BusinessType;
-        country: string;
-        plan: string;
-        status: SubscriptionStatus;
-        trial_ends_at: string;
-        paid_until: string | null;
-        plans: { ai_calls: number | null } | null;
-      };
-      const access = accessFor({ plan: b.plan, status: b.status, trialEndsAt: b.trial_ends_at, paidUntil: b.paid_until });
-      const aiLimit = b.plans?.ai_calls ?? null;
-      let used = 0;
-      if (aiLimit !== null) {
-        const { data: u, error: uErr } = await db
-          .from("usage_monthly")
-          .select("ai_calls")
-          .eq("business_id", b.id)
-          .eq("month", usageMonth())
-          .maybeSingle();
-        if (uErr) fail("findAccount usage", uErr);
-        used = u?.ai_calls ?? 0;
-      }
       return {
-        business: {
-          id: b.id,
-          name: b.name,
-          welcomeMessage: b.welcome_message,
-          paused: access.blocked,
-          aiAllowed: aiAllowed(used, aiLimit),
-          checkoutFlowId: (data.checkout_flow_id as string | null) ?? null,
-          businessType: b.business_type,
-          country: country(b.country),
-        },
+        business: await toBusiness(data.businesses as unknown as BusinessRow, (data.checkout_flow_id as string | null) ?? null),
         account: { phoneNumberId: data.phone_number_id, tokenSecretId: data.token_secret_id },
       };
+    },
+
+    async staffMemberships(phoneE164, userId) {
+      if (!phoneE164 && !userId) return [];
+      const who = [phoneE164 && `phone.eq.${phoneE164}`, userId && `wa_user_id.eq.${userId}`].filter(Boolean).join(",");
+      const { data, error } = await db
+        .from("business_users")
+        .select(`id, name, role, businesses(${BUSINESS_COLS}, wa_accounts(checkout_flow_id, active))`)
+        .eq("active", true)
+        .or(who)
+        .order("created_at");
+      if (error) fail("staffMemberships", error);
+      const out: { business: Business; staff: StaffUser }[] = [];
+      for (const m of data ?? []) {
+        const b = m.businesses as unknown as BusinessRow & { wa_accounts: { checkout_flow_id: string | null; active: boolean }[] };
+        if (out.some((o) => o.business.id === b.id)) continue;
+        const flow = b.wa_accounts?.find((a) => a.active)?.checkout_flow_id ?? null;
+        out.push({ business: await toBusiness(b, flow), staff: { id: m.id, name: m.name, role: m.role as Role } });
+      }
+      return out;
+    },
+
+    async officeChoice(waId) {
+      const { data, error } = await db.from("office_choices").select("business_id").eq("wa_id", waId).maybeSingle();
+      if (error) fail("officeChoice", error);
+      return data?.business_id ?? null;
+    },
+
+    async setOfficeChoice(waId, businessId) {
+      const { error } = await db.from("office_choices").upsert({ wa_id: waId, business_id: businessId, updated_at: new Date().toISOString() });
+      if (error) fail("setOfficeChoice", error);
+    },
+
+    async businessAccount(businessId) {
+      const { data, error } = await db.from("wa_accounts").select("phone_number_id, token_secret_id").eq("business_id", businessId).eq("active", true).maybeSingle();
+      if (error) fail("businessAccount", error);
+      return data ? { phoneNumberId: data.phone_number_id, tokenSecretId: data.token_secret_id } : null;
+    },
+
+    async createQuickProduct(businessId, name, price) {
+      const cols = "id, name, unit, sell_price";
+      const { data: existing } = await db.from("products").select(cols).eq("business_id", businessId).ilike("name", name.replace(/[%_\\]/g, "\\$&")).eq("active", true).limit(1).maybeSingle();
+      let row = existing;
+      if (!row) {
+        const { data, error } = await db.from("products").insert({ business_id: businessId, name, unit: "each", sell_price: price, track_stock: false }).select(cols).single();
+        if (error || !data) fail("createQuickProduct", error ?? { message: "no row" });
+        row = data!;
+      }
+      return { id: row.id, name: row.name, unit: row.unit, price: Number(row.sell_price), onHand: 0, available: 0, reorderLevel: 0, trackStock: false };
     },
 
     async requestStockAlert(businessId, customerId, productId) {

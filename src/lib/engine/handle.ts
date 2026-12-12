@@ -7,7 +7,7 @@ import { handleOffice } from "@/lib/office";
 import { handleStore } from "@/lib/store";
 import { handleDriver } from "@/lib/driver";
 import { contactSender } from "./contacts";
-import type { Context, Messenger, Party, Repo, WaAccount } from "./types";
+import type { Business, Context, Messenger, Party, Repo, StaffUser, WaAccount } from "./types";
 
 export type HandleOutcome =
   | "unknown_number" // message to a number no shop has connected
@@ -15,7 +15,9 @@ export type HandleOutcome =
   | "human_mode" // a person is handling this conversation; bot stays quiet
   | "paused" // the shop's subscription has ended; nothing is processed
   | "office"
-  | "store";
+  | "store"
+  | "office_unknown" // the Morekisi office number, from someone who isn't staff anywhere
+  | "office_choose"; // the office number, from someone in several businesses: asked which one
 
 export interface EngineDeps {
   repo: Repo;
@@ -24,6 +26,8 @@ export interface EngineDeps {
   /** Speech-to-text for voice notes (null: ask people to type). */
   stt?: SpeechToText | null;
   now?: () => Date;
+  /** The Morekisi office number (phone number id): owners and staff message it before connecting their own number. */
+  officeNumberId?: string | null;
 }
 
 /**
@@ -33,15 +37,25 @@ export interface EngineDeps {
 export async function handleInbound(deps: EngineDeps, incoming: InboundMessage): Promise<HandleOutcome> {
   let message = incoming;
   const { repo } = deps;
-  const found = await repo.findAccount(message.phoneNumberId);
-  if (!found) return "unknown_number";
-  const { business, account } = found;
 
   // People with a WhatsApp username may hide their number: then only their user id arrives.
   const senderPhone = message.phone !== undefined ? message.phone : isPhoneWaId(message.from) ? message.from : null;
   const phone = senderPhone ? toE164(`+${senderPhone}`) : null;
   const userId = message.userId ?? null;
-  const staff = await repo.findStaff(business.id, phone, userId);
+
+  let found = await repo.findAccount(message.phoneNumberId);
+  let staff: StaffUser | null = null;
+  let office: { account: WaAccount; firstTime: boolean } | null = null;
+  if (!found && deps.officeNumberId && message.phoneNumberId === deps.officeNumberId) {
+    const routed = await routeOffice(deps, message, phone, userId);
+    if (typeof routed === "string") return routed;
+    found = { business: routed.business, account: routed.account };
+    staff = routed.staff;
+    office = { account: routed.account, firstTime: routed.firstTime };
+  }
+  if (!found) return "unknown_number";
+  const { business, account } = found;
+  if (!office) staff = await repo.findStaff(business.id, phone, userId);
 
   let party: Party = staff
     ? { kind: "staff", user: staff }
@@ -111,7 +125,9 @@ export async function handleInbound(deps: EngineDeps, incoming: InboundMessage):
 
   if (conversation.mode === "human" && party.kind === "customer") return "human_mode";
 
-  const contacts = contactSender(repo, messenger, business.id);
+  // On the office number, messages to customers and other staff go from the shop's own number when it has one
+  const own = office && repo.businessAccount ? await repo.businessAccount(business.id) : null;
+  const contacts = contactSender(repo, own ? deps.messengerFor(own) : messenger, business.id);
   const ctx: Context = {
     repo,
     business,
@@ -140,6 +156,12 @@ export async function handleInbound(deps: EngineDeps, incoming: InboundMessage):
   };
 
   if (heard) await ctx.reply({ type: "text", text: `🎙️ _I heard: “${heard}”_` });
+
+  // First message on the office number: say hello and show what to send
+  if (office?.firstTime && party.kind === "staff") {
+    await ctx.reply({ type: "text", text: officeWelcome(party.user.name, business) });
+    if (message.content.kind === "text" && isGreeting(message.content.text)) return "office";
+  }
 
   if (party.kind === "staff" && party.user.role === "driver") {
     await handleDriver(ctx);
@@ -196,4 +218,85 @@ export async function handleUserIdChange(repo: Repo, change: UserIdChange): Prom
   const found = await repo.findAccount(change.phoneNumberId);
   if (!found || !repo.changeWaUserId) return;
   await repo.changeWaUserId(found.business.id, change.previousUserId, change.userId, change.phone);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Morekisi office number
+
+const appUrl = () => (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+
+/** Hello, hi, dumela…: a first message that needs only the welcome. */
+export function isGreeting(text: string): boolean {
+  return /^\s*(hi|hello|hey|hallo|helo|dumela|dumelang|good (morning|afternoon|evening)|start|hi morekisi|hello morekisi)[\s!.,]*(morekisi)?[\s!.]*$/i.test(text);
+}
+
+export function officeWelcome(name: string, business: Business): string {
+  const first = name.split(" ")[0];
+  const cur = business.country?.currency.symbol ?? "P";
+  const examples =
+    business.businessType === "group"
+      ? ["*help*"]
+      : business.businessType === "services"
+        ? [`*sold haircut at ${cur}50 cash*`, "*bookings today*", "*report today*"]
+        : [`*sold 2 bread at ${cur}10 cash*`, "*how many cement left?*", "*report today*"];
+  return [
+    `👋 ${business.country?.greeting ?? "Hello"} ${first}! This is Morekisi for *${business.name}*.`,
+    "",
+    "Just tell me what happened, in your own words, or send a voice note. For example:",
+    ...examples.map((e) => `• ${e}`),
+    "",
+    "Selling something that isn't in your list yet? Say the price and I'll offer to add it.",
+    "Send *help* any time to see everything I can do.",
+  ].join("\n");
+}
+
+const PICK = "office:";
+
+/** Which business an office-number message is for; or the outcome when it was answered here. */
+async function routeOffice(
+  deps: EngineDeps,
+  message: InboundMessage,
+  phone: string | null,
+  userId: string | null,
+): Promise<{ business: Business; staff: StaffUser; account: WaAccount; firstTime: boolean } | HandleOutcome> {
+  const { repo } = deps;
+  const account: WaAccount = { phoneNumberId: message.phoneNumberId, tokenSecretId: null };
+  const messenger = deps.messengerFor(account);
+  const say = (text: string) => messenger.send(message.from, { type: "text", text });
+  const memberships = repo.staffMemberships ? await repo.staffMemberships(phone, userId) : [];
+
+  if (memberships.length === 0) {
+    await say(
+      `👋 This is Morekisi's WhatsApp number for business owners and their staff.\n\nThis number isn't linked to a business yet. Sign up free with this WhatsApp number at ${appUrl()}/login, or ask your shop's owner to add you as staff.`,
+    );
+    return "office_unknown";
+  }
+
+  const c = message.content;
+  const tapped = c.kind === "list" || c.kind === "button" ? c.id : null;
+  const text = c.kind === "text" ? c.text.trim() : "";
+  const choose = async () => {
+    await messenger.send(message.from, {
+      type: "list",
+      body: "Which business is this for?",
+      button: "Choose business",
+      sections: [{ rows: memberships.slice(0, 10).map((m) => ({ id: PICK + m.business.id, title: m.business.name.slice(0, 24), description: m.staff.role })) }],
+    });
+    return "office_choose" as const;
+  };
+
+  if (tapped?.startsWith(PICK)) {
+    const m = memberships.find((x) => x.business.id === tapped.slice(PICK.length));
+    if (!m) return choose();
+    await repo.setOfficeChoice?.(message.from, m.business.id);
+    await say(`✅ You're now working in *${m.business.name}*. Send your message. (Send *switch* to change business.)`);
+    return "office_choose";
+  }
+  if (memberships.length > 1 && /^(switch|change( business| shop)?|switch (business|shop))$/i.test(text)) return choose();
+
+  const chosen = repo.officeChoice ? await repo.officeChoice(message.from) : null;
+  const m = memberships.find((x) => x.business.id === chosen) ?? (memberships.length === 1 ? memberships[0] : null);
+  if (!m) return choose();
+  if (!chosen) await repo.setOfficeChoice?.(message.from, m.business.id);
+  return { business: m.business, staff: m.staff, account, firstTime: !chosen };
 }

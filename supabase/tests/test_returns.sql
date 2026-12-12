@@ -59,8 +59,8 @@ select pg_temp.eq((select on_hand from product_stock where product_id = '0d10000
 -- net figures and counts
 select pg_temp.eq((select sales_count || ' ' || revenue || ' ' || vat from sales_summary((select id from t where k = 'biz'), now() - interval '1 day', now() + interval '1 day')), '1 102600 12600', 'summary net, one invoice');
 select pg_temp.eq((select cash from expected_takings((select id from t where k = 'biz'), (now() at time zone 'Africa/Gaborone')::date)), 102600::bigint, 'cash-up net of refund');
-select pg_temp.eq((select invoices || ' ' || revenue || ' ' || trading_days from lender_monthly((select id from t where k = 'biz'), date_trunc('month', current_date)::date, current_date + 1)), '1 102600 1', 'lender net');
-select pg_temp.eq((select active || ' ' || repeat from lender_customers((select id from t where k = 'biz'), date_trunc('month', current_date)::date, current_date + 1)), '1 0', 'a return is not a repeat visit');
+select pg_temp.eq((select invoices || ' ' || revenue || ' ' || trading_days from lender_monthly((select id from t where k = 'biz'), date_trunc('month', (now() at time zone 'Africa/Gaborone')::date)::date, (now() at time zone 'Africa/Gaborone')::date + 1)), '1 102600 1', 'lender net');
+select pg_temp.eq((select active || ' ' || repeat from lender_customers((select id from t where k = 'biz'), date_trunc('month', (now() at time zone 'Africa/Gaborone')::date)::date, (now() at time zone 'Africa/Gaborone')::date + 1)), '1 0', 'a return is not a repeat visit');
 select pg_temp.eq((select sum(points) from loyalty_ledger where customer_id = '0d200000-0000-0000-0000-000000000001'), 102::bigint, 'points taken back');
 select pg_temp.eq(invoice_data((select id from t where k = 'cn1')) ->> 'credit_for', 'INV-00001', 'PDF knows the invoice');
 select pg_temp.eq(invoice_data((select id from t where k = 'cn1')) ->> 'kind', 'credit_note', 'PDF is a credit note');

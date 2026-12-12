@@ -9,6 +9,10 @@ const serverEnvSchema = z.object({
   WHATSAPP_API_VERSION: z.string().default("v23.0"),
   // Login codes over WhatsApp (Supabase "Send SMS" hook) — optional; without them use Supabase's SMS provider.
   MOREKISI_PLATFORM_PHONE_NUMBER_ID: z.string().optional(),
+  // The Morekisi office number that owners and staff message before connecting their own number:
+  // its phone number id (defaults to the platform number above) and the number itself for links, e.g. 26771234567.
+  MOREKISI_OFFICE_PHONE_NUMBER_ID: z.string().optional(),
+  MOREKISI_OFFICE_WHATSAPP: z.string().regex(/^\d{8,15}$/).optional(),
   WHATSAPP_LOGIN_TEMPLATE: z.string().default("morekisi_login_code"),
   WHATSAPP_LOGIN_TEMPLATE_LANG: z.string().default("en"),
   SUPABASE_SEND_SMS_HOOK_SECRET: z.string().optional(),
