@@ -75,6 +75,17 @@ describe("lender report figures", () => {
     expect(s.grossMarginPct).toBe(30);
   });
 
+  it("says what is owed to suppliers and how much is overdue", () => {
+    const none = summariseLender(input(SIX.map((m) => month(m, 100000))));
+    expect(none.creditors).toEqual({ total: 0, overdue: 0 });
+    expect(none.notes.join(" ")).not.toMatch(/suppliers/);
+    const s = summariseLender(input(SIX.map((m) => month(m, 100000)), { creditors: { total: 250000, overdue: 40000 } }));
+    expect(s.notes).toContain("P2,500.00 is owed to suppliers, of which P400.00 is past its due date.");
+    expect(verificationFigures(s).creditors).toBe(250000);
+    const onTime = summariseLender(input(SIX.map((m) => month(m, 100000)), { creditors: { total: 250000, overdue: 0 } }));
+    expect(onTime.notes).toContain("P2,500.00 is owed to suppliers, none of it overdue.");
+  });
+
   it("with no sales yet, says so", () => {
     const s = summariseLender(input([month("2026-12-01", 0)], { firstSaleAt: null }));
     expect(s.avgMonthlyRevenue).toBeNull();

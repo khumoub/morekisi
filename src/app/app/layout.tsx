@@ -31,6 +31,7 @@ const nav = [
   { href: "/app/expenses", label: "Expenses", minRole: "staff", types: SELLS },
   { href: "/app/products", label: "Products", minRole: "staff", types: SELLS, labels: { services: "Services", both: "Products & services" } },
   { href: "/app/purchases", label: "Purchasing", minRole: "manager", types: SELLS },
+  { href: "/app/payables", label: "Bills to pay", minRole: "manager", types: SELLS },
   { href: "/app/reports", label: "Reports", minRole: "manager", types: SELLS },
   { href: "/app/marketing", label: "Marketing", minRole: "manager", labels: { group: "Messages to members" } },
   { href: "/app/members/settings", label: "Group rules", minRole: "owner", types: ["group"] },

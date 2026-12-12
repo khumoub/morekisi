@@ -15,6 +15,8 @@ export const EXPORTS = {
   sale_lines: "Sales lines (one row per product sold)",
   payments: "Money received from customers (payments and lay-bye instalments)",
   expenses: "Expenses",
+  supplier_bills: "Supplier bills (what you were billed, paid and still owe)",
+  supplier_payments: "Payments to suppliers",
 } as const;
 export type ExportKind = keyof typeof EXPORTS;
 
@@ -94,6 +96,44 @@ export async function exportCsv(kind: ExportKind, businessId: string, fromDate: 
       }),
     ].sort((a, b) => a.at.localeCompare(b.at));
     return toCsv(["Receipt", "Date", "Customer", "For", "Method", "Amount", "Reference"], rows.map((r) => r.row));
+  }
+
+  if (kind === "supplier_bills") {
+    const { data, error } = await db
+      .from("supplier_bill_balances")
+      .select("bill_no, bill_date, due_date, supplier_name, amount, paid, outstanding, notes, po_id")
+      .eq("business_id", businessId)
+      .gte("bill_date", fromDate)
+      .lt("bill_date", toDate)
+      .order("bill_date")
+      .limit(50000);
+    if (error) throw new Error(error.message);
+    const poIds = [...new Set(data.map((b) => b.po_id).filter(Boolean))] as string[];
+    const { data: pos } = poIds.length ? await db.from("purchase_orders").select("id, po_no").in("id", poIds) : { data: [] };
+    const poNo = new Map((pos ?? []).map((p) => [p.id, p.po_no]));
+    return toCsv(
+      ["Supplier", "Their invoice", "Bill date", "Due date", "Amount", "Paid", "Still owed", "Purchase order", "Note"],
+      data.map((b) => [b.supplier_name, b.bill_no, b.bill_date, b.due_date, pula(Number(b.amount)), pula(Number(b.paid)), pula(Number(b.outstanding)), b.po_id ? (poNo.get(b.po_id) ?? "") : "", b.notes]),
+    );
+  }
+
+  if (kind === "supplier_payments") {
+    const { data, error } = await db
+      .from("supplier_payments")
+      .select("paid_on, amount, method, reference, voided_at, suppliers(name), supplier_bills(bill_no)")
+      .eq("business_id", businessId)
+      .gte("paid_on", fromDate)
+      .lt("paid_on", toDate)
+      .order("paid_on")
+      .limit(50000);
+    if (error) throw new Error(error.message);
+    return toCsv(
+      ["Date", "Supplier", "For bill", "Method", "Amount", "Reference", "Status"],
+      data.map((p) => {
+        const bill = p.supplier_bills as unknown as { bill_no: string | null } | null;
+        return [p.paid_on, nameOf(p.suppliers), bill ? (bill.bill_no ?? "") : "credit with supplier", methodName(p.method), pula(Number(p.amount)), p.reference, p.voided_at ? "cancelled" : "ok"];
+      }),
+    );
   }
 
   const { data, error } = await db

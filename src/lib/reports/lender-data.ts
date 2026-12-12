@@ -1,4 +1,5 @@
 import "server-only";
+import { summarisePayables, toOpenBill } from "@/lib/payables";
 import { randomBytes } from "node:crypto";
 import { adminClient } from "@/lib/db/server";
 import { localDate } from "@/lib/office/flows";
@@ -51,7 +52,7 @@ export async function lenderReport(businessId: string, monthsBack: number, now =
   const from = addMonths(thisMonth, -monthsBack);
   const to = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10); // the current month so far
 
-  const [monthly, customers, stock, expenses, firstSale, staff, debtors] = await Promise.all([
+  const [monthly, customers, stock, expenses, firstSale, staff, debtors, bills] = await Promise.all([
     db.rpc("lender_monthly", { p_business: businessId, p_from: from, p_to: to }),
     db.rpc("lender_customers", { p_business: businessId, p_from: from, p_to: to }).single(),
     db.rpc("stock_value", { p_business: businessId }),
@@ -59,7 +60,9 @@ export async function lenderReport(businessId: string, monthsBack: number, now =
     db.from("sales").select("created_at").eq("business_id", businessId).eq("status", "completed").order("created_at").limit(1).maybeSingle(),
     db.from("business_users").select("id", { count: "exact", head: true }).eq("business_id", businessId).eq("active", true),
     debtorAgeing(businessId, now),
+    db.from("supplier_bill_balances").select("id, supplier_id, supplier_name, bill_no, bill_date, due_date, amount, outstanding").eq("business_id", businessId).gt("outstanding", 0).limit(5000),
   ]);
+  const payables = summarisePayables((bills.data ?? []).map(toOpenBill), today);
   if (monthly.error) throw new Error(monthly.error.message);
   if (customers.error) throw new Error(customers.error.message);
 
@@ -101,6 +104,7 @@ export async function lenderReport(businessId: string, monthsBack: number, now =
       totalRevenue: n(c.total_revenue),
     },
     debtors: { total: debtors.total, buckets: debtors.buckets },
+    creditors: { total: payables.owed, overdue: payables.overdue },
     stockValue: n(stock.data),
     expensesByCategory: [...byCategory.entries()].map(([category, amount]) => ({ category, amount })),
   });

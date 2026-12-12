@@ -40,6 +40,8 @@ export interface LenderInput {
   firstSaleAt: string | null; // YYYY-MM-DD, local
   customers: { active: number; repeat: number; walkInRevenue: number; top1Revenue: number; top5Revenue: number; totalRevenue: number };
   debtors: { total: number; buckets: { label: string; amount: number }[] };
+  /** Owed to suppliers today (unpaid supplier bills). */
+  creditors?: { total: number; overdue: number };
   stockValue: number;
   expensesByCategory: { category: string; amount: number }[];
 }
@@ -73,6 +75,7 @@ export interface LenderSummary {
   creditPct: number | null;
   customers: { active: number; repeatPct: number | null; top1Pct: number | null; top5Pct: number | null; walkInPct: number | null };
   debtors: { total: number; over90: number; buckets: { label: string; amount: number }[] };
+  creditors: { total: number; overdue: number };
   stockValue: number;
   expensesByCategory: { category: string; amount: number }[];
   monthsRecorded: number;
@@ -149,6 +152,7 @@ export function summariseLender(input: LenderInput): LenderSummary {
       walkInPct: pct(c.walkInRevenue, c.totalRevenue),
     },
     debtors: { total: input.debtors.total, over90, buckets: input.debtors.buckets },
+    creditors: input.creditors ?? { total: 0, overdue: 0 },
     stockValue: input.stockValue,
     expensesByCategory: [...input.expensesByCategory].filter((e) => e.amount > 0).sort((a, b) => b.amount - a.amount),
     monthsRecorded: complete.length,
@@ -170,6 +174,9 @@ function lenderNotes(s: LenderSummary, input: LenderInput): string[] {
   if (s.traceablePct !== null) notes.push(`${s.traceablePct}% of sales were paid by card, mobile money or bank transfer, which can be checked against bank and mobile money statements.`);
   if (s.customers.top1Pct !== null && s.customers.top1Pct >= 30) notes.push(`One customer accounts for ${s.customers.top1Pct}% of sales.`);
   if (s.debtors.over90 > 0) notes.push(`${formatMoney(s.debtors.over90, cur)} owed by customers is more than 90 days old.`);
+  if (s.creditors.total > 0) {
+    notes.push(`${formatMoney(s.creditors.total, cur)} is owed to suppliers${s.creditors.overdue > 0 ? `, of which ${formatMoney(s.creditors.overdue, cur)} is past its due date` : ", none of it overdue"}.`);
+  }
   if (s.totals.stockBought === 0 && s.totals.revenue > 0) notes.push("No stock purchases were recorded, so money out may be understated.");
   notes.push("These are the business's own records kept in Morekisi (sales, expenses, stock and payments as entered). They are not audited.");
   return notes;
@@ -185,6 +192,7 @@ export function verificationFigures(s: LenderSummary) {
     avgMonthlyRevenue: s.avgMonthlyRevenue,
     monthsRecorded: s.monthsRecorded,
     debtors: s.debtors.total,
+    creditors: s.creditors.total,
     stockValue: s.stockValue,
     months: s.months.filter((m) => m.recorded).map((m) => ({ month: m.month, revenue: m.revenue, netProfit: m.netProfit, partial: m.partial })),
   };

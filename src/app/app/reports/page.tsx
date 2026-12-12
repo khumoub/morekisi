@@ -7,6 +7,8 @@ import { formatMoney } from "@/lib/money";
 import type { Currency } from "@/lib/countries";
 import { PERIOD_LABEL, periodRange, type Period } from "@/lib/periods";
 import { debtorAgeing, periodReport } from "@/lib/reports/data";
+import { localDate } from "@/lib/office/flows";
+import { summarisePayables, toOpenBill } from "@/lib/payables";
 import { buttonClass, Card, Notice, PageHeader } from "@/components/ui";
 import { sendSummaryNow } from "./actions";
 
@@ -90,7 +92,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const { data: b } = await adminClient().from("businesses").select("timezone, vat_registered").eq("id", current.businessId).single();
   const tz = b?.timezone ?? current.timezone;
   const { from, to } = periodRange(period, new Date(), tz);
-  const [r, ageing] = await Promise.all([periodReport(current.businessId, from, to, tz), debtorAgeing(current.businessId, new Date())]);
+  const [r, ageing, bills] = await Promise.all([
+    periodReport(current.businessId, from, to, tz),
+    debtorAgeing(current.businessId, new Date()),
+    adminClient().from("supplier_bill_balances").select("id, supplier_id, supplier_name, bill_no, bill_date, due_date, amount, outstanding").eq("business_id", current.businessId).gt("outstanding", 0).limit(5000),
+  ]);
+  const payables = summarisePayables((bills.data ?? []).map(toOpenBill), localDate(new Date(), tz));
   const margin = r.sales.revenue - r.sales.vat > 0 ? Math.round((r.sales.grossProfit / (r.sales.revenue - r.sales.vat)) * 100) : 0;
 
   return (
@@ -193,6 +200,28 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           <Rows
             rows={ageing.customers.map((c) => ({ label: c.name, value: formatMoney(c.owed, cur), sub: `oldest unpaid: ${c.oldestDays} day${c.oldestDays === 1 ? "" : "s"}` }))}
           />
+        </Card>
+        <Card className="lg:col-span-3">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="font-semibold">Money you owe suppliers</h2>
+            <Link href="/app/payables" className="text-sm underline">
+              Bills to pay
+            </Link>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {(
+              [
+                ["Total owed", payables.owed, false],
+                ["Past the due date", payables.overdue, payables.overdue > 0],
+                ["Due in the next 7 days", payables.dueSoon, false],
+              ] as const
+            ).map(([label, amount, warn]) => (
+              <div key={label} className={`rounded-lg p-3 ${warn ? "bg-amber-50 dark:bg-amber-950" : "bg-neutral-50 dark:bg-neutral-800"}`}>
+                <p className="text-xs text-neutral-500">{label}</p>
+                <p className="text-lg font-semibold tabular-nums">{formatMoney(amount, cur)}</p>
+              </div>
+            ))}
+          </div>
         </Card>
       </div>
     </>

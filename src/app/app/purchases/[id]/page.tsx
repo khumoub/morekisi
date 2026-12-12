@@ -5,6 +5,8 @@ import { fmtDate } from "@/lib/format-date";
 import { formatMoney } from "@/lib/money";
 import { Badge, buttonClass, Card, Input, Notice, PageHeader } from "@/components/ui";
 import { cancelPO, receivePO, sendPO } from "../actions";
+import { billFromPO } from "../../payables/actions";
+import Link from "next/link";
 
 export const metadata = { title: "Purchase order · Morekisi" };
 
@@ -25,6 +27,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const supplier = po.suppliers as unknown as { name: string; phone: string | null };
   const items = (po.purchase_order_items as { id: number; description: string; qty: number; unit_cost: number; line_total: number; received_qty: number | null }[]).sort((a, b) => a.id - b.id);
   const open = po.status === "draft" || po.status === "sent";
+  const { data: bill } = await db.from("supplier_bill_balances").select("id, bill_no, amount, outstanding, due_date").eq("po_id", po.id).maybeSingle();
 
   return (
     <>
@@ -79,6 +82,29 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
             </div>
           )}
         </form>
+        {po.status === "received" &&
+          (bill ? (
+            <p className="mt-4 text-sm">
+              Supplier&apos;s bill{bill.bill_no ? ` ${bill.bill_no}` : ""}: {formatMoney(Number(bill.amount), cur)}
+              {Number(bill.outstanding) > 0 ? `, ${formatMoney(Number(bill.outstanding), cur)} still to pay by ${bill.due_date}` : ", paid"} ·{" "}
+              <Link href="/app/payables" className="underline">
+                Bills to pay
+              </Link>
+            </p>
+          ) : (
+            <form action={billFromPO} className="mt-4 flex flex-wrap items-end gap-2 border-t border-neutral-100 pt-4 dark:border-neutral-800">
+              <input type="hidden" name="id" value={po.id} />
+              <label className="text-sm">
+                <span className="block text-neutral-500">Their invoice number</span>
+                <Input name="bill_no" placeholder="Optional" className="w-40" />
+              </label>
+              <label className="text-sm">
+                <span className="block text-neutral-500">Bill date</span>
+                <Input name="bill_date" type="date" className="w-40" />
+              </label>
+              <button className={buttonClass("secondary")}>Record {supplier.name}&apos;s bill for what was received</button>
+            </form>
+          ))}
         {open && (
           <div className="mt-3 flex flex-wrap gap-2">
             <form action={sendPO}>

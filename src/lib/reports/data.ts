@@ -1,4 +1,5 @@
 import "server-only";
+import { billsDueLines, toOpenBill } from "@/lib/payables";
 import { adminClient } from "@/lib/db/server";
 import { localDate } from "@/lib/office/flows";
 import { BWP, formatMoney } from "@/lib/money";
@@ -162,10 +163,11 @@ export async function dailySummaryText(businessId: string, shopName: string, now
   const db = adminClient();
   const { from, to } = periodRange("today", now, timeZone);
   const today = localDate(now, timeZone);
-  const [r, orders, low] = await Promise.all([
+  const [r, orders, low, bills] = await Promise.all([
     periodReport(businessId, from, to, timeZone),
     db.from("orders").select("id", { count: "exact", head: true }).eq("business_id", businessId).eq("status", "pending_approval"),
     db.from("product_stock").select("product_id", { count: "exact", head: true }).eq("business_id", businessId).eq("low_stock", true).eq("track_stock", true),
+    db.from("supplier_bill_balances").select("id, supplier_id, supplier_name, bill_no, bill_date, due_date, amount, outstanding").eq("business_id", businessId).gt("outstanding", 0).limit(500),
   ]);
   const cash = r.cashUps.find((c) => c.date === today);
   const top = r.topProducts[0];
@@ -180,5 +182,6 @@ export async function dailySummaryText(businessId: string, shopName: string, now
     `Cash-up: ${!cash ? "not done yet" : cash.difference === 0 ? "✅ balanced" : cash.difference < 0 ? `⚠️ ${formatMoney(-cash.difference, cur)} short` : `⬆️ ${formatMoney(cash.difference, cur)} over`}`,
     ...(top ? [`Best seller: ${top.name} (${top.qty})`] : []),
     `Orders waiting: ${orders.count ?? 0} · Low stock: ${low.count ?? 0} item${low.count === 1 ? "" : "s"}`,
+    ...billsDueLines((bills.data ?? []).map(toOpenBill), today, cur),
   ].join("\n");
 }

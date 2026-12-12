@@ -50,6 +50,7 @@ export default async function VerifyPage({ params }: { params: Promise<{ code: s
               ["Average monthly sales", f.avgMonthlyRevenue === null ? "—" : formatMoney(f.avgMonthlyRevenue, cur)],
               ["Complete months recorded", String(f.monthsRecorded)],
               ["Owed by customers", formatMoney(f.debtors, cur)],
+              ...(typeof f.creditors === "number" ? [["Owed to suppliers", formatMoney(f.creditors, cur)]] : []),
               ["Stock at cost", formatMoney(f.stockValue, cur)],
             ].map(([k, v]) => (
               <div key={k} className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">

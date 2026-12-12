@@ -238,6 +238,20 @@ function LenderDocument({ report, code, url }: { report: LenderReport; code: str
               <Text>{formatMoney(x.debtors.total, cur)}</Text>
             </View>
 
+            <Text style={s.h2}>Owed to suppliers (today)</Text>
+            <View style={s.tr}>
+              <Text style={{ flexGrow: 1 }}>Not yet due</Text>
+              <Text>{formatMoney(x.creditors.total - x.creditors.overdue, cur)}</Text>
+            </View>
+            <View style={s.tr}>
+              <Text style={{ flexGrow: 1 }}>Past the due date</Text>
+              <Text>{formatMoney(x.creditors.overdue, cur)}</Text>
+            </View>
+            <View style={s.total}>
+              <Text style={{ flexGrow: 1 }}>Total owed to suppliers</Text>
+              <Text>{formatMoney(x.creditors.total, cur)}</Text>
+            </View>
+
             <Text style={s.h2}>Expenses by type (period)</Text>
             {x.expensesByCategory.length === 0 && <Text style={s.muted}>No expenses recorded.</Text>}
             {x.expensesByCategory.map((e) => (

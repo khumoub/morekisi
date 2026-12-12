@@ -36,7 +36,7 @@ export default async function LenderPage({ searchParams }: { searchParams: Promi
     <>
       <PageHeader
         title="Report for a loan"
-        description={`A business performance report for a bank, microlender${current.country.code === "BW" ? " or CEDA" : " or development fund"}: your sales, profit, expenses, money in and out, customers and debtors, month by month.`}
+        description={`A business performance report for a bank, microlender${current.country.code === "BW" ? " or CEDA" : " or development fund"}: your sales, profit, expenses, money in and out, customers, debtors and what you owe suppliers, month by month.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {[12, 6].map((m) => (
@@ -109,7 +109,7 @@ export default async function LenderPage({ searchParams }: { searchParams: Promi
             ))}
           </ul>
           <p className="mt-3 text-xs text-neutral-500">
-            The more you record in Morekisi (every sale, expense and stock delivery), the stronger this report is. The PDF also covers customers, debtors by age, expenses by type and stock value.
+            The more you record in Morekisi (every sale, expense and stock delivery), the stronger this report is. The PDF also covers customers, debtors by age, what you owe suppliers, expenses by type and stock value.
           </p>
         </Card>
         <Card>
