@@ -20,6 +20,46 @@ describe("provider selection", () => {
   });
 });
 
+describe("photo provider", () => {
+  async function load(env: Record<string, string>) {
+    vi.resetModules();
+    const { getProvider } = await import("@/lib/ai");
+    return getProvider(env);
+  }
+  it("adds photo reading to DeepSeek", async () => {
+    const p = await load({ AI_PROVIDER: "deepseek", DEEPSEEK_API_KEY: "x", AI_PHOTO_PROVIDER: "claude", ANTHROPIC_API_KEY: "y" });
+    expect(p?.readsImages).toBe(true);
+    expect(p?.name).toBe("deepseek (photos: claude)");
+  });
+  it("leaves DeepSeek without photos when none is set or the setting is wrong", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await load({ AI_PROVIDER: "deepseek", DEEPSEEK_API_KEY: "x" }))?.readsImages).toBe(false);
+    expect((await load({ AI_PROVIDER: "deepseek", DEEPSEEK_API_KEY: "x", AI_PHOTO_PROVIDER: "deepseek" }))?.name).toBe("deepseek");
+    expect((await load({ AI_PROVIDER: "deepseek", DEEPSEEK_API_KEY: "x", AI_PHOTO_PROVIDER: "openai", OPENAI_API_KEY: "y" }))?.name).toBe("deepseek");
+    expect(err).toHaveBeenCalledTimes(2);
+    err.mockRestore();
+  });
+  it("is not needed when the main provider reads photos", async () => {
+    expect((await load({ AI_PROVIDER: "claude", ANTHROPIC_API_KEY: "x", AI_PHOTO_PROVIDER: "openai", OPENAI_API_KEY: "y", AI_PHOTO_MODEL: "m" }))?.name).toBe("claude");
+  });
+  it("sends photos to the photo provider and everything else to the main one", async () => {
+    const { withPhotoProvider } = await import("@/lib/ai");
+    const calls: string[] = [];
+    const fake = (name: string, readsImages: boolean) => ({
+      name,
+      readsImages,
+      json: async () => (calls.push(`${name}.json`), {}),
+      text: async () => (calls.push(`${name}.text`), ""),
+    });
+    const p = withPhotoProvider(fake("deepseek", false), fake("claude", true));
+    const req = { instructions: "", shopContext: "", input: "", schemaName: "x", schema: {} };
+    await p.json(req);
+    await p.json({ ...req, image: { data: Buffer.from("x"), mimeType: "image/jpeg" } });
+    await p.text({ instructions: "", input: "" });
+    expect(calls).toEqual(["deepseek.json", "claude.json", "deepseek.text"]);
+  });
+});
+
 describe("DeepSeek adapter", () => {
   it("sends JSON mode with the schema in the instructions, and parses the reply", async () => {
     const { DeepSeekProvider } = await import("@/lib/ai/deepseek");
