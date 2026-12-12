@@ -29,7 +29,7 @@ export async function orangeConfigFor(db: SupabaseClient, who: { businessId: str
 
 export interface StartPayment {
   businessId: string;
-  kind: "balance" | "order" | "layby" | "subscription" | "booking" | "job";
+  kind: "balance" | "order" | "layby" | "subscription" | "booking" | "job" | "contribution" | "group_loan";
   customerId: string | null;
   targetId: string | null;
   amount: number; // thebe

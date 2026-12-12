@@ -4,6 +4,7 @@ import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { LlmProvider } from "@/lib/ai/provider";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 import type { BookableStaff, Busy, SlotRules } from "@/lib/bookings/slots";
+import type { GroupRules, MemberPosition } from "@/lib/groups/ledger";
 
 /** Drivers only use WhatsApp, for the deliveries assigned to them. */
 export type Role = "owner" | "manager" | "staff" | "driver";
@@ -18,11 +19,21 @@ export interface Business {
   aiAllowed?: boolean;
   /** The shop's published WhatsApp Flow for checkout details; null → ask step by step. */
   checkoutFlowId?: string | null;
-  /** What the business sells: products (cart and orders), services (bookings) or both. */
+  /** What the business sells: products (cart and orders), services (bookings) or both; or a savings group / burial society. */
   businessType?: BusinessType;
 }
 
-export type BusinessType = "retail" | "services" | "both";
+/** "group": a savings group (motshelo) or burial society; its customers are its members. */
+export type BusinessType = "retail" | "services" | "both" | "group";
+
+export interface GroupMemberView {
+  rules: GroupRules;
+  position: MemberPosition;
+  loans: { id: string; loanNo: string; owed: number; dueOn: string }[];
+  dependants: number;
+  /** "YYYY-MM-DD" in the group's time zone. */
+  today: string;
+}
 
 export interface WaAccount {
   phoneNumberId: string;
@@ -483,6 +494,10 @@ export interface Repo {
   confirmPaymentProof(proofId: string, userId: string, input: { amount: number; method: PaymentMethod; kind: ProofKind; targetId: string | null }): Promise<ProofInfo>;
   rejectPaymentProof(proofId: string, userId: string, reason: string | null): Promise<ProofInfo>;
 
+  // Savings groups and burial societies
+  /** The customer's membership of this group, or null when they aren't on the member list. */
+  groupMember(businessId: string, customerId: string): Promise<GroupMemberView | null>;
+
   // Job cards (repairs)
   /** The customer's jobs that aren't finished with (not collected, declined or cancelled). */
   customerJobs(customerId: string): Promise<JobInfo[]>;
@@ -492,7 +507,7 @@ export interface Repo {
   createPaymentLink(input: {
     businessId: string;
     customerId: string;
-    kind: "balance" | "order" | "layby" | "booking" | "job";
+    kind: "balance" | "order" | "layby" | "booking" | "job" | "contribution" | "group_loan";
     targetId: string | null;
     amount: number;
     description: string;

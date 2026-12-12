@@ -3,6 +3,7 @@ import { checkoutFlowMessage, parseCheckoutFlowReply } from "@/lib/whatsapp/flow
 import { BK, handleBookingTap, handleBookingText } from "./bookings";
 import { handleJobTap, handleJobText } from "./jobs";
 import { handleCustomerImage } from "./proofs";
+import { handleGroup } from "./groups";
 import { interpretStore, type StoreInterpretation } from "@/lib/ai/store-intent";
 import { formatPula } from "@/lib/money";
 import { alertStaff } from "@/lib/engine/alerts";
@@ -508,6 +509,9 @@ export async function handleStore(ctx: Context): Promise<void> {
 
   const customer: Customer =
     ctx.party.kind === "customer" ? ctx.party.customer : await repo.getOrCreateCustomer(business.id, message.from, ctx.party.user.name, message.userId);
+
+  // Savings groups and burial societies have members, not a shop
+  if (business.businessType === "group") return handleGroup(ctx, customer, (text, reason) => handoverToHuman(ctx, customer, text, reason));
 
   // 1. Buttons and list picks
   if (c.kind === "button" || c.kind === "list") {

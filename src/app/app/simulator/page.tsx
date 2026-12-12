@@ -34,7 +34,7 @@ export default async function SimulatorPage() {
           </Notice>
         </div>
       )}
-      <SimulatorChat aiLabel={aiLabel} myName={current.name.split(" ")[0]} />
+      <SimulatorChat aiLabel={aiLabel} myName={current.name.split(" ")[0]} group={current.businessType === "group"} />
     </>
   );
 }

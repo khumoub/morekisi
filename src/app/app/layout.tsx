@@ -6,6 +6,9 @@ import { accessNotice } from "@/lib/billing/access";
 import { signOut, switchBusiness } from "./actions";
 import type { BusinessType, Role } from "@/lib/engine/types";
 
+/** Everything about selling: hidden for savings groups and burial societies. */
+const SELLS = ["retail", "services", "both"] as const;
+
 type NavItem = { href: string; label: string; minRole: Role; types?: readonly BusinessType[]; labels?: Partial<Record<BusinessType, string>> };
 
 const nav = [
@@ -14,20 +17,24 @@ const nav = [
   { href: "/app/bookings", label: "Bookings", minRole: "staff", types: ["services", "both"] },
   { href: "/app/jobs", label: "Jobs", minRole: "staff", types: ["services", "both"] },
   { href: "/app/orders", label: "Orders", minRole: "staff", types: ["retail", "both"] },
+  { href: "/app/members", label: "Members", minRole: "staff", types: ["group"] },
+  { href: "/app/members/book", label: "Group book", minRole: "staff", types: ["group"] },
+  { href: "/app/members/claims", label: "Claims", minRole: "staff", types: ["group"] },
   { href: "/app/payments", label: "Payments to check", minRole: "manager" },
-  { href: "/app/counter", label: "Counter", minRole: "staff" },
-  { href: "/app/sales", label: "Sales", minRole: "staff" },
-  { href: "/app/quotations", label: "Quotations", minRole: "staff" },
-  { href: "/app/laybys", label: "Lay-byes", minRole: "staff" },
-  { href: "/app/customers", label: "Customers", minRole: "staff" },
-  { href: "/app/expenses", label: "Expenses", minRole: "staff" },
-  { href: "/app/products", label: "Products", minRole: "staff", labels: { services: "Services", both: "Products & services" } },
-  { href: "/app/purchases", label: "Purchasing", minRole: "manager" },
-  { href: "/app/reports", label: "Reports", minRole: "manager" },
-  { href: "/app/marketing", label: "Marketing", minRole: "manager" },
-  { href: "/app/settings", label: "Shop settings", minRole: "owner" },
-  { href: "/app/settings/staff", label: "Staff", minRole: "owner" },
-  { href: "/app/settings/branches", label: "Branches", minRole: "owner" },
+  { href: "/app/counter", label: "Counter", minRole: "staff", types: SELLS },
+  { href: "/app/sales", label: "Sales", minRole: "staff", types: SELLS },
+  { href: "/app/quotations", label: "Quotations", minRole: "staff", types: SELLS },
+  { href: "/app/laybys", label: "Lay-byes", minRole: "staff", types: SELLS },
+  { href: "/app/customers", label: "Customers", minRole: "staff", types: SELLS },
+  { href: "/app/expenses", label: "Expenses", minRole: "staff", types: SELLS },
+  { href: "/app/products", label: "Products", minRole: "staff", types: SELLS, labels: { services: "Services", both: "Products & services" } },
+  { href: "/app/purchases", label: "Purchasing", minRole: "manager", types: SELLS },
+  { href: "/app/reports", label: "Reports", minRole: "manager", types: SELLS },
+  { href: "/app/marketing", label: "Marketing", minRole: "manager", labels: { group: "Messages to members" } },
+  { href: "/app/members/settings", label: "Group rules", minRole: "owner", types: ["group"] },
+  { href: "/app/settings", label: "Shop settings", minRole: "owner", labels: { group: "Group details" } },
+  { href: "/app/settings/staff", label: "Staff", minRole: "owner", labels: { group: "Committee" } },
+  { href: "/app/settings/branches", label: "Branches", minRole: "owner", types: SELLS },
   { href: "/app/settings/whatsapp", label: "WhatsApp", minRole: "owner" },
   { href: "/app/settings/social", label: "Facebook & Instagram", minRole: "owner" },
   { href: "/app/settings/payments", label: "Online payments", minRole: "owner" },

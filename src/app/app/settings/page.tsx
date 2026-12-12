@@ -147,6 +147,7 @@ export default async function SettingsPage() {
                 <option value="retail">We sell products</option>
                 <option value="services">We offer services (bookings)</option>
                 <option value="both">Both</option>
+                <option value="group">Savings group or burial society</option>
               </Select>
             </Field>
             <Field label="Opening hours" hint="One line per day or range of days, e.g. “Mon-Fri 08:00-17:00”, “Sun closed”.">

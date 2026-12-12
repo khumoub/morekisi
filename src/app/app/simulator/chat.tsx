@@ -18,7 +18,13 @@ const SUGGESTIONS: Record<SimSender, string[]> = {
   customer: ["hi", "do you have cement?", "add 10 bags cement 42.5", "add 2 rebar", "my cart", "checkout", "where is my order", "my balance", "I want to talk to someone"],
 };
 
-export function SimulatorChat({ aiLabel, myName }: { aiLabel: string; myName: string }) {
+/** A savings group or burial society: members check their balance and pay. */
+const GROUP_SUGGESTIONS: Record<SimSender, string[]> = {
+  me: ["help"],
+  customer: ["hi", "my balance", "how do I pay?", "I have paid", "am I covered?", "I want to talk to someone"],
+};
+
+export function SimulatorChat({ aiLabel, myName, group = false }: { aiLabel: string; myName: string; group?: boolean }) {
   const [as, setAs] = useState<SimSender>("me");
   const [messages, setMessages] = useState<SimMessage[]>([]);
   const [text, setText] = useState("");
@@ -130,7 +136,7 @@ export function SimulatorChat({ aiLabel, myName }: { aiLabel: string; myName: st
         <div className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
           <p className="mb-2 text-sm font-medium">Try</p>
           <div className="flex flex-col gap-1">
-            {SUGGESTIONS[as].map((s) => (
+            {(group ? GROUP_SUGGESTIONS : SUGGESTIONS)[as].map((s) => (
               <button
                 key={s}
                 disabled={pending}

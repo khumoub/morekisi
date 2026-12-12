@@ -11,7 +11,7 @@ export async function createBusiness(_prev: ActionResult, form: FormData): Promi
   if (name.length < 2) return { error: "Enter your business's name." };
   if (ownerName.length < 2) return { error: "Enter your name." };
   const type = String(form.get("business_type") ?? "retail");
-  if (!["retail", "services", "both"].includes(type)) return { error: "Choose what your business does." };
+  if (!["retail", "services", "both", "group"].includes(type)) return { error: "Choose what your business does." };
 
   const db = await userClient();
   const { data, error } = await db.rpc("create_business", { p_name: name, p_owner_name: ownerName, p_type: type });

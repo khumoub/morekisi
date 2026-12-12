@@ -38,10 +38,13 @@ export function proofAlert(p: ProofInfo): { text: string; buttons?: Button[] } {
   return { text: lines.join("\n"), buttons: [{ id: POP.confirm(p.id), title: `✅ Received ${formatPula(p.amount!)}`.slice(0, 20) }, { id: POP.reject(p.id), title: "❌ Not received" }] };
 }
 
+/** "ORD-00012", "LN-00003" or "your contributions". */
+const forLabel = (p: Pick<ProofInfo, "kind" | "targetLabel">) => (p.kind === "contribution" ? "your contributions" : (p.targetLabel ?? "").split(" ")[0]);
+
 /** What the customer is told straight away. */
 export function proofReceivedText(p: Pick<ProofInfo, "amount" | "kind" | "targetLabel">): string {
   const amount = p.amount !== null ? ` of *${formatPula(p.amount)}*` : "";
-  const forWhat = p.targetLabel && p.kind !== "balance" ? ` for ${p.targetLabel.split(" ")[0]}` : "";
+  const forWhat = p.targetLabel && p.kind !== "balance" ? ` for ${forLabel(p)}` : "";
   return `🧾 Thank you! We've received your proof of payment${amount}${forWhat}. We'll check it and confirm shortly.`;
 }
 
@@ -49,7 +52,7 @@ export function proofReceivedText(p: Pick<ProofInfo, "amount" | "kind" | "target
 export function proofDecisionMessage(p: ProofInfo, shop: string, lastInboundAt: string | null, now: Date, free = false): OutboundMessage | null {
   if (!free && !inServiceWindow(lastInboundAt, now)) return null;
   if (p.status === "confirmed") {
-    const forWhat = p.targetLabel && p.kind !== "balance" ? ` for ${p.targetLabel.split(" ")[0]}` : "";
+    const forWhat = p.targetLabel && p.kind !== "balance" ? ` for ${forLabel(p)}` : "";
     return { type: "text", text: `✅ *${shop}*: your payment of *${formatPula(p.confirmedAmount ?? p.amount ?? 0)}*${forWhat} has been received. Thank you! 🙏` };
   }
   if (p.status === "rejected") {

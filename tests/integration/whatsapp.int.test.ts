@@ -589,3 +589,58 @@ describe("proof of payment on the real database", () => {
     }
   });
 });
+
+describe("savings groups and burial societies on the real database", () => {
+  it("a member checks what they owe, pays by screenshot, and the treasurer's tap records it in the group book", async () => {
+    const { data: seed } = await db.from("products").select("business_id").eq("sku", "NAIL75").single();
+    const biz = seed!.business_id;
+    const member = `2677${(run + 17) % 10_000_000}`.padEnd(11, "0");
+    const ai = new FakeAI();
+    try {
+      await db.from("businesses").update({ business_type: "group" }).eq("id", biz);
+      const { error: rulesError } = await db.rpc("set_group_settings", {
+        p_business: biz, p_kind: "both", p_contribution: 10000, p_due_day: 1, p_joining_fee: 0, p_model: "accumulating",
+        p_interest_bp: 2000, p_cover: 500000, p_dependent_cover: 300000, p_waiting: 3, p_arrears: 2,
+      });
+      expect(rulesError).toBeNull();
+
+      await say(member, "hi");
+      expect(lastText()).toContain("We couldn't find you on the member list");
+
+      const { data: c } = await db.from("customers").select("id").eq("business_id", biz).eq("wa_id", member).single();
+      const now = new Date();
+      const joined = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1)).toISOString().slice(0, 10);
+      const { data: m, error } = await db.rpc("add_group_member", { p_business: biz, p_customer: c!.id, p_joined: joined, p_user: null });
+      expect(error).toBeNull();
+
+      await say(member, "my balance");
+      expect(lastText()).toContain("*Owed: P300.00* (3 months behind)");
+
+      ai.proof = { is_payment_proof: true, successful: true, amount: 300, currency: "BWP", channel: "orange_money", reference: `OM${run}`, date: null, paid_to: null, payer: null };
+      await say(member, { kind: "image", mediaId: `grp-${run}` }, ai);
+      const { data: proof } = await db.from("payment_proofs").select("id, kind, target_id").eq("customer_id", c!.id).single();
+      expect(proof).toMatchObject({ kind: "contribution", target_id: (m as { id: string }).id });
+
+      await say(OWNER, { kind: "button", id: `pop:ok:${proof!.id}`, title: "✅ Received" });
+      const { data: entries } = await db.from("group_entries").select("kind, amount, reference").eq("member_id", (m as { id: string }).id);
+      expect(entries).toEqual([{ kind: "contribution", amount: 30000, reference: `OM${run}` }]);
+      const { count } = await db.from("payments").select("id", { count: "exact", head: true }).eq("customer_id", c!.id);
+      expect(count).toBe(0); // a group's money never lands on a customer account
+
+      await say(member, "balance");
+      expect(lastText()).toContain("✅ Up to date");
+    } finally {
+      const { data: c } = await db.from("customers").select("id").eq("business_id", biz).eq("wa_id", member).maybeSingle();
+      if (c) {
+        const { data: proofs } = await db.from("payment_proofs").select("receipt_id").eq("customer_id", c.id);
+        await db.from("group_entries").delete().eq("business_id", biz);
+        await db.from("payment_proofs").delete().eq("customer_id", c.id);
+        await db.from("receipts").delete().in("id", (proofs ?? []).map((p) => p.receipt_id));
+        await db.from("payment_requests").delete().eq("customer_id", c.id);
+        await db.from("group_members").delete().eq("customer_id", c.id);
+      }
+      await db.from("group_rates").delete().eq("business_id", biz);
+      await db.from("businesses").update({ business_type: "retail", group_kind: null }).eq("id", biz);
+    }
+  });
+});

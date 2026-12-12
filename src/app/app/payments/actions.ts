@@ -10,7 +10,7 @@ import type { ActionResult } from "@/components/action-form";
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 const METHODS = ["orange_money", "myzaka", "smega", "eft", "card", "cash"] as const;
-const KINDS = ["balance", "order", "layby", "booking", "job"] as const;
+const KINDS = ["balance", "order", "layby", "booking", "job", "contribution", "group_loan"] as const;
 
 async function ownProof(id: string) {
   const { current } = await requireRole("manager");

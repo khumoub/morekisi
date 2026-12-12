@@ -6,7 +6,8 @@ import { contentText, displayWaId, isPhoneWaId, type InboundMessage } from "@/li
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { Earlier, PaymentTarget } from "@/lib/payments/proof-match";
 import type { BookingInfo, BusinessType, Conversation, JobInfo, ProofInfo, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
-import { normaliseHours } from "@/lib/bookings/slots";
+import { localDate, normaliseHours } from "@/lib/bookings/slots";
+import { GROUP_RULE_COLS, toPosition, toRules, type Rate } from "@/lib/groups/rows";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 import { getGateway } from "@/lib/payments/gateway";
 import { orangeConfigFor, startOrangePayment } from "@/lib/payments/orange-money-service";
@@ -1053,6 +1054,33 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       const { data, error } = await db.rpc("payment_targets", { p_customer: customerId });
       if (error) fail("paymentTargets", error);
       return ((data ?? []) as { kind: PaymentTarget["kind"]; target_id: string | null; label: string; due: number }[]).map((t) => ({ kind: t.kind, targetId: t.target_id, label: t.label, due: Number(t.due) }));
+    },
+
+    async groupMember(businessId, customerId) {
+      const { data: m } = await db.from("group_members").select("id").eq("business_id", businessId).eq("customer_id", customerId).maybeSingle();
+      if (!m) return null;
+      const [biz, rates, positions, loans, repaid, deps] = await Promise.all([
+        db.from("businesses").select(GROUP_RULE_COLS).eq("id", businessId).single(),
+        db.from("group_rates").select("from_month, amount").eq("business_id", businessId),
+        db.rpc("group_positions", { p_business: businessId }),
+        db.from("group_loans").select("id, loan_no, total_due, due_on").eq("member_id", m.id).eq("status", "open").order("issued_on"),
+        db.from("group_entries").select("loan_id, amount").eq("member_id", m.id).eq("kind", "loan_repayment").is("voided_at", null),
+        db.from("group_dependents").select("id", { count: "exact", head: true }).eq("member_id", m.id).is("removed_on", null),
+      ]);
+      if (biz.error) fail("groupMember", biz.error);
+      if (positions.error) fail("groupMember", positions.error);
+      const row = ((positions.data ?? []) as Record<string, unknown>[]).find((p) => p.member_id === m.id);
+      if (!row) return null;
+      const today = localDate(new Date(), biz.data.timezone as string);
+      const paid = new Map<string, number>();
+      for (const r of repaid.data ?? []) paid.set(r.loan_id as string, (paid.get(r.loan_id as string) ?? 0) + Number(r.amount));
+      return {
+        rules: toRules(biz.data, (rates.data ?? []) as Rate[], today),
+        position: toPosition(row),
+        loans: (loans.data ?? []).map((l) => ({ id: l.id as string, loanNo: l.loan_no as string, owed: Number(l.total_due) - (paid.get(l.id as string) ?? 0), dueOn: l.due_on as string })),
+        dependants: deps.count ?? 0,
+        today,
+      };
     },
 
     async proofSettings(businessId) {

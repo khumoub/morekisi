@@ -3,7 +3,7 @@ import type { Interpretation } from "@/lib/ai/intent";
 import type { JsonRequest, LlmProvider, TextRequest } from "@/lib/ai/provider";
 import type { SpeechToText } from "@/lib/stt";
 import type { Earlier, PaymentTarget } from "@/lib/payments/proof-match";
-import type { BookingInfo, BusinessType, JobInfo, ProofInfo, Conversation, CustomerMatch, ServiceInfo, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { BookingInfo, BusinessType, GroupMemberView, JobInfo, ProofInfo, Conversation, CustomerMatch, ServiceInfo, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InboundContent, InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { DEFAULT_HOURS, type WeekHours } from "@/lib/bookings/slots";
@@ -139,6 +139,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const jobs: JobInfo[] = [];
   /** What customers could be paying for (by customer id), and the proofs they sent. */
   const paymentTargets = new Map<string, PaymentTarget[]>();
+  /** Group membership by customer id (savings groups / burial societies). */
+  const groupMembers = new Map<string, GroupMemberView>();
   const paymentProofs: (ProofInfo & { sha256: string })[] = [];
   const proofPayments: { proofId: string; amount: number; method: string; kind: string; targetId: string | null }[] = [];
   const services = opts.services ?? [];
@@ -553,6 +555,10 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       b.status = "cancelled";
       return structuredClone(b);
     },
+    async groupMember(_b, customerId) {
+      const m = groupMembers.get(customerId);
+      return m ? structuredClone(m) : null;
+    },
     async paymentTargets(customerId) {
       return structuredClone(paymentTargets.get(customerId) ?? []);
     },
@@ -837,5 +843,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, bookings, jobs, paymentTargets, paymentProofs, proofPayments, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
+  return { repo, bookings, jobs, paymentTargets, groupMembers, paymentProofs, proofPayments, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
 }

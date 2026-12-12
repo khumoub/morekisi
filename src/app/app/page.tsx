@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { Badge, Card, Notice, PageHeader } from "@/components/ui";
@@ -8,6 +9,8 @@ export const metadata = { title: "Home · Morekisi" };
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
   const { current } = await getSession();
   const { denied } = await searchParams;
+  // A savings group or burial society starts from its members
+  if (current.businessType === "group") redirect(denied ? `/app/members?denied=${encodeURIComponent(denied)}` : "/app/members");
   const db = await userClient();
   const biz = current.businessId;
 

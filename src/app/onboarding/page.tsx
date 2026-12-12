@@ -42,6 +42,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
                 ["retail", "We sell products", "Shops, hardware, spares, clothing: stock, orders on WhatsApp, deliveries."],
                 ["services", "We offer services", "Salons, barbers, mechanics, cleaners, tutors, clinics: bookings on WhatsApp with reminders."],
                 ["both", "Both", "For example a salon that also sells hair products, or a garage that sells parts."],
+                ["group", "Savings group or burial society", "Motshelo, stokvel or burial society: members, monthly contributions, loans, payouts and claims."],
               ] as const
             ).map(([value, label, hint]) => (
               <label key={value} className="flex cursor-pointer gap-3 rounded-lg border border-neutral-200 p-3 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50 dark:border-neutral-700 dark:has-[:checked]:bg-emerald-950">

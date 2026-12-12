@@ -8,7 +8,7 @@ import type { PaymentMethod } from "@/lib/engine/types";
 import type { ProofReading } from "@/lib/ai/payment-proof";
 import { addDays } from "@/lib/bookings/slots";
 
-export type ProofKind = "balance" | "order" | "layby" | "booking" | "job";
+export type ProofKind = "balance" | "order" | "layby" | "booking" | "job" | "contribution" | "group_loan";
 export type ProofMethod = Extract<PaymentMethod, "orange_money" | "myzaka" | "smega" | "eft" | "card">;
 
 export interface PaymentTarget {
@@ -64,7 +64,7 @@ export function proofFacts(r: ProofReading): ProofFacts {
   };
 }
 
-const DOC = /\b(ORD|JC|BK|LB)[-\s]?0*(\d{1,6})\b/i;
+const DOC = /\b(ORD|JC|BK|LB|LN)[-\s]?0*(\d{1,6})\b/i;
 
 /** What the payment is most likely for, or null when a person has to choose. */
 export function matchTarget(targets: PaymentTarget[], amount: number | null, text: string): PaymentTarget | null {

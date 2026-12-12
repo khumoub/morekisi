@@ -144,7 +144,13 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                               {o.label} · {formatPula(Number(o.due))} due
                             </option>
                           ))}
-                        <option value="balance:">{hasBalance ? `Account balance · ${formatPula(Number(options.find((o) => o.kind === "balance")!.due))} owed` : "Account (credit for later)"}</option>
+                        <option value="balance:">
+                          {current.businessType === "group"
+                            ? "The group (not a member's payment)"
+                            : hasBalance
+                              ? `Account balance · ${formatPula(Number(options.find((o) => o.kind === "balance")!.due))} owed`
+                              : "Account (credit for later)"}
+                        </option>
                       </Select>
                     </Field>
                   </ActionForm>

@@ -43,7 +43,7 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
   if (!Number.isInteger(minRedeem) || minRedeem < 1) return { error: "Loyalty: the minimum to redeem must be a whole number of points." };
 
   const businessType = str(form, "business_type") || "retail";
-  if (!["retail", "services", "both"].includes(businessType)) return { error: "Choose what your business sells." };
+  if (!["retail", "services", "both", "group"].includes(businessType)) return { error: "Choose what your business sells." };
   const { hours, errors: hourErrors } = parseHoursText(str(form, "opening_hours"));
   if (hourErrors.length) return { error: `Opening hours: ${hourErrors[0]}` };
   const slotMinutes = Number(str(form, "slot_minutes") || "30");
