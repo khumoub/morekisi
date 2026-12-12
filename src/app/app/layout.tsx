@@ -14,6 +14,7 @@ const nav = [
   { href: "/app/bookings", label: "Bookings", minRole: "staff", types: ["services", "both"] },
   { href: "/app/jobs", label: "Jobs", minRole: "staff", types: ["services", "both"] },
   { href: "/app/orders", label: "Orders", minRole: "staff", types: ["retail", "both"] },
+  { href: "/app/payments", label: "Payments to check", minRole: "manager" },
   { href: "/app/counter", label: "Counter", minRole: "staff" },
   { href: "/app/sales", label: "Sales", minRole: "staff" },
   { href: "/app/quotations", label: "Quotations", minRole: "staff" },

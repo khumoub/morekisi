@@ -1,4 +1,5 @@
 import { interpret } from "@/lib/ai/interpret";
+import { handleProofButton } from "./proofs";
 import type { Interpretation } from "@/lib/ai/intent";
 import { AiUnavailableError } from "@/lib/ai/provider";
 import type { Context } from "@/lib/engine/types";
@@ -221,6 +222,7 @@ export async function handleOffice(ctx: Context): Promise<void> {
 
   // 0. Buttons on order alerts and approval requests
   if ((c.kind === "button" || c.kind === "list") && (await handleOrderButton(ctx, c.id))) return;
+  if (c.kind === "button" && (await handleProofButton(ctx, c.id))) return;
   if (c.kind === "button" && c.id.startsWith("appr:")) {
     const [, decision, approvalId] = c.id.split(":");
     await decideApproval(ctx, approvalId, decision === "yes");

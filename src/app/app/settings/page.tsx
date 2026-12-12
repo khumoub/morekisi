@@ -65,6 +65,12 @@ export default async function SettingsPage() {
                 placeholder={"FNB Botswana · Acc 62000000000 · Branch 280267\nOrange Money: 71 234 567"}
               />
             </Field>
+            <Field
+              label="How customers pay you"
+              hint="Your Orange Money / MyZaka / Smega numbers and bank accounts, with the names on them. When a customer sends a screenshot of a payment, we warn you if it went to someone else. Blank = use the invoice footer."
+            >
+              <Textarea name="payment_details" rows={2} maxLength={500} defaultValue={b.payment_details ?? ""} placeholder="Orange Money 71 234 567 (Neo Molefe) · FNB 62000000000 (Demo Hardware)" />
+            </Field>
           </div>
         </Card>
 

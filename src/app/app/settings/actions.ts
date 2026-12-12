@@ -75,6 +75,7 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
       vat_number: vatNumber || null,
       prices_include_vat: form.get("prices_include_vat") === "on",
       invoice_footer: str(form, "invoice_footer") || null,
+      payment_details: str(form, "payment_details").slice(0, 500) || null,
       welcome_message: str(form, "welcome_message") || null,
       require_order_approval: form.get("require_order_approval") === "on",
       public_shop_enabled: form.get("public_shop_enabled") === "on",

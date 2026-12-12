@@ -2,6 +2,7 @@ import { displayWaId } from "@/lib/whatsapp/inbound";
 import { checkoutFlowMessage, parseCheckoutFlowReply } from "@/lib/whatsapp/flows";
 import { BK, handleBookingTap, handleBookingText } from "./bookings";
 import { handleJobTap, handleJobText } from "./jobs";
+import { handleCustomerImage } from "./proofs";
 import { interpretStore, type StoreInterpretation } from "@/lib/ai/store-intent";
 import { formatPula } from "@/lib/money";
 import { alertStaff } from "@/lib/engine/alerts";
@@ -598,6 +599,7 @@ export async function handleStore(ctx: Context): Promise<void> {
   if (c.kind === "flow") return checkoutFormAnswered(ctx, customer, c.responseJson);
 
   if (c.kind === "audio") return ctx.reply({ type: "text", text: "🎙️ Sorry, I couldn't listen to that voice note. Please type your message 🙏" });
+  if (c.kind === "image") return handleCustomerImage(ctx, customer, c.mediaId, c.caption?.trim() || null);
   if (c.kind !== "text") return sendMenu(ctx);
   const text = c.text.trim();
 

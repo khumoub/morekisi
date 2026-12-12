@@ -38,7 +38,7 @@ let n = 0;
 
 async function say(
   from: string,
-  content: string | { kind: "button" | "list"; id: string; title: string },
+  content: string | { kind: "button" | "list"; id: string; title: string } | { kind: "image"; mediaId: string; caption?: string },
   ai: FakeAI | null = null,
   who: { phone?: string | null; userId?: string } = {},
 ) {
@@ -49,6 +49,7 @@ async function say(
       messengerFor: () => ({
         send: async (to, msg) => (sent.push({ to, msg }), { ok: true, messageId: `out-${run}-${++n}` }),
         sendFile: async (_to, file) => (files.push({ filename: file.filename, data: file.data }), { ok: true, messageId: `file-${run}-${++n}` }),
+        downloadMedia: async (mediaId) => ({ data: Buffer.from(`picture ${mediaId}`), mimeType: "image/png" }),
       }),
     },
     {
@@ -534,6 +535,57 @@ describe("job cards on the real database", () => {
         }
       }
       await db.from("businesses").update({ business_type: before!.business_type }).eq("id", biz);
+    }
+  });
+});
+
+describe("proof of payment on the real database", () => {
+  it("a customer's screenshot is matched to their order and confirmed by the owner, who can't confirm it twice", async () => {
+    const { data: seed } = await db.from("products").select("business_id").eq("sku", "NAIL75").single();
+    const biz = seed!.business_id;
+    const customer = `2677${(run + 13) % 10_000_000}`.padEnd(11, "0");
+    const ai = new FakeAI();
+    let proofId = "";
+    let orderId = "";
+    try {
+      await say(customer, "hi");
+      const { data: c } = await db.from("customers").select("id").eq("business_id", biz).eq("wa_id", customer).single();
+      const { data: o } = await db
+        .from("orders")
+        .insert({ business_id: biz, order_no: `ORD-T${run % 100000}`, customer_id: c!.id, status: "confirmed", fulfilment: "collection", items_total: 12345, total: 12345 })
+        .select("id")
+        .single();
+      orderId = o!.id;
+      ai.proof = { is_payment_proof: true, successful: true, amount: 123.45, currency: "BWP", channel: "myzaka", reference: `MZ${run}`, date: null, paid_to: null, payer: null };
+      await say(customer, { kind: "image", mediaId: `pop-${run}` }, ai);
+      const { data: proof } = await db.from("payment_proofs").select("id, amount, method, kind, target_id, status, warnings").eq("customer_id", c!.id).single();
+      expect(proof).toMatchObject({ amount: 12345, method: "myzaka", kind: "order", target_id: orderId, status: "pending" });
+      proofId = proof!.id;
+      const reply = sent.filter((x) => x.to === customer).at(-1)!.msg;
+      expect(reply.type === "text" && reply.text).toContain("We've received your proof of payment of *P123.45*");
+
+      await say(OWNER, { kind: "button", id: `pop:ok:${proofId}`, title: "✅ Received" });
+      const { data: after } = await db.from("orders").select("paid_online").eq("id", orderId).single();
+      expect(after!.paid_online).toBe(true);
+      const { data: bal } = await db.from("customer_balances").select("balance").eq("customer_id", c!.id).single();
+      expect(Number(bal!.balance)).toBe(-12345);
+      await say(OWNER, { kind: "button", id: `pop:ok:${proofId}`, title: "✅ Received" });
+      expect(lastText()).toContain("already been confirmed");
+
+      // the same screenshot again is flagged
+      await say(customer, { kind: "image", mediaId: `pop-${run}` }, ai);
+      const { data: again } = await db.from("payment_proofs").select("warnings").eq("customer_id", c!.id).eq("status", "pending").single();
+      expect(again!.warnings[0]).toMatch(/^The same picture was sent before/);
+    } finally {
+      const { data: c } = await db.from("customers").select("id").eq("business_id", biz).eq("wa_id", customer).maybeSingle();
+      if (c) {
+        const { data: proofs } = await db.from("payment_proofs").select("receipt_id").eq("customer_id", c.id);
+        await db.from("payment_proofs").delete().eq("customer_id", c.id);
+        await db.from("receipts").delete().in("id", (proofs ?? []).map((p) => p.receipt_id));
+        await db.from("payments").delete().eq("customer_id", c.id);
+        await db.from("payment_requests").delete().eq("customer_id", c.id);
+      }
+      if (orderId) await db.from("orders").delete().eq("id", orderId);
     }
   });
 });

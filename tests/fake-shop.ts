@@ -2,7 +2,8 @@ import { handleInbound } from "@/lib/engine/handle";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { JsonRequest, LlmProvider, TextRequest } from "@/lib/ai/provider";
 import type { SpeechToText } from "@/lib/stt";
-import type { BookingInfo, BusinessType, JobInfo, Conversation, CustomerMatch, ServiceInfo, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { Earlier, PaymentTarget } from "@/lib/payments/proof-match";
+import type { BookingInfo, BusinessType, JobInfo, ProofInfo, Conversation, CustomerMatch, ServiceInfo, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InboundContent, InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { DEFAULT_HOURS, type WeekHours } from "@/lib/bookings/slots";
@@ -23,6 +24,8 @@ type Product = ProductMatch & { showInShop: boolean };
 export class FakeAI implements LlmProvider {
   readonly name = "fake";
   readsImages = true;
+  /** What reading a customer's payment screenshot returns (schemaName "payment_proof"). */
+  proof: Record<string, unknown> | Error = { is_payment_proof: false, successful: null, amount: null, currency: null, channel: null, reference: null, date: null, paid_to: null, payer: null };
   /** What reading a receipt photo returns (schemaName "receipt"). */
   receipt: Record<string, unknown> | Error = { is_receipt: true, merchant: null, date: null, total: null, vat: null, category: null, description: null };
   jsonCalls: JsonRequest[] = [];
@@ -33,6 +36,10 @@ export class FakeAI implements LlmProvider {
   ) {}
   async json(req: JsonRequest): Promise<unknown> {
     this.jsonCalls.push(req);
+    if (req.schemaName === "payment_proof") {
+      if (this.proof instanceof Error) throw this.proof;
+      return this.proof;
+    }
     if (req.schemaName === "receipt") {
       if (this.receipt instanceof Error) throw this.receipt;
       return this.receipt;
@@ -69,7 +76,7 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string; businessType?: BusinessType; services?: ServiceInfo[]; bookable?: string[]; hours?: WeekHours } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string; businessType?: BusinessType; services?: ServiceInfo[]; bookable?: string[]; hours?: WeekHours; paymentDetails?: string } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -103,7 +110,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const shifts: { userId: string; from: Date; to: Date | null }[] = [];
   const commissionBp: Record<string, number> = { u1: 250 };
   const stockCounts: { countNo: string; userId: string; approvedBy: string | null; items: { productId: string; counted: number }[] }[] = [];
-  const receipts: { id: string; userId: string; mimeType: string; size: number }[] = [];
+  const receipts: { id: string; userId: string | null; mimeType: string; size: number }[] = [];
   const expenses: { expenseNo: string; userId: string; date: string; category: string; description: string; payee: string | null; amount: number; vat: number; method: string; receiptId: string | null }[] = [];
   const lastInbound = new Map<string, string>();
   const optOuts = new Map<string, boolean>();
@@ -130,6 +137,10 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const bookings: BookingInfo[] = [];
   const jobs: JobInfo[] = [];
+  /** What customers could be paying for (by customer id), and the proofs they sent. */
+  const paymentTargets = new Map<string, PaymentTarget[]>();
+  const paymentProofs: (ProofInfo & { sha256: string })[] = [];
+  const proofPayments: { proofId: string; amount: number; method: string; kind: string; targetId: string | null }[] = [];
   const services = opts.services ?? [];
   const staffName = (id: string | null) => Object.values(staff).find((u) => u.id === id)?.name ?? null;
   const overlaps = (b: BookingInfo, staffId: string | null, start: Date, end: Date) =>
@@ -542,6 +553,58 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       b.status = "cancelled";
       return structuredClone(b);
     },
+    async paymentTargets(customerId) {
+      return structuredClone(paymentTargets.get(customerId) ?? []);
+    },
+    async proofSettings() {
+      return { names: ["Demo Hardware"], paymentDetails: opts.paymentDetails ?? null, timezone: "Africa/Gaborone" };
+    },
+    async earlierProofs(_b, reference, sha256) {
+      const earlier = (p: ProofInfo | undefined): Earlier | null => (p ? { createdAt: p.createdAt, status: p.status, customerName: p.customerName } : null);
+      return {
+        samePhoto: earlier(paymentProofs.find((p) => p.sha256 === sha256)),
+        sameReference: earlier(reference ? paymentProofs.find((p) => p.status !== "rejected" && p.reference?.toLowerCase() === reference.toLowerCase()) : undefined),
+      };
+    },
+    async createPaymentProof(input) {
+      const c = [...waCustomers.entries()].find(([, x]) => x.id === input.customerId);
+      const p = {
+        id: `pop${paymentProofs.length + 1}`,
+        status: "pending" as const,
+        customerId: input.customerId,
+        customerName: c?.[1].name ?? "Customer",
+        customerWaId: c?.[0] ?? null,
+        amount: input.facts?.amount ?? null,
+        method: input.facts?.method ?? null,
+        reference: input.facts?.reference ?? null,
+        kind: input.target?.kind ?? null,
+        targetId: input.target?.targetId ?? null,
+        targetLabel: input.target?.label ?? null,
+        warnings: input.warnings,
+        confirmedAmount: null,
+        createdAt: clock.toISOString(),
+        sha256: input.sha256,
+      };
+      paymentProofs.push(p);
+      return structuredClone(p);
+    },
+    async paymentProofById(_b, id) {
+      const p = paymentProofs.find((x) => x.id === id);
+      return p ? structuredClone(p) : null;
+    },
+    async confirmPaymentProof(id, _u, input) {
+      const p = paymentProofs.find((x) => x.id === id)!;
+      if (p.status !== "pending") throw new Error(`this payment has already been ${p.status}`);
+      Object.assign(p, { status: "confirmed", confirmedAmount: input.amount, kind: input.kind, targetId: input.targetId });
+      proofPayments.push({ proofId: id, ...input });
+      return structuredClone(p);
+    },
+    async rejectPaymentProof(id) {
+      const p = paymentProofs.find((x) => x.id === id)!;
+      if (p.status !== "pending") throw new Error("this payment has already been checked");
+      p.status = "rejected";
+      return structuredClone(p);
+    },
     async customerJobs(customerId) {
       return structuredClone(jobs.filter((j) => j.customerId === customerId && !["collected", "declined", "cancelled"].includes(j.status)));
     },
@@ -774,5 +837,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, bookings, jobs, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
+  return { repo, bookings, jobs, paymentTargets, paymentProofs, proofPayments, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
 }

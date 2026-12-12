@@ -1,3 +1,4 @@
+import type { Earlier, PaymentTarget, ProofFacts, ProofKind, ProofMethod } from "@/lib/payments/proof-match";
 import type { InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { LlmProvider } from "@/lib/ai/provider";
@@ -81,6 +82,24 @@ export interface BookingSetup {
   rules: SlotRules;
   services: ServiceInfo[];
   staff: BookableStaff[];
+}
+
+/** A customer's proof of payment (screenshot) waiting for, or after, a person's check. */
+export interface ProofInfo {
+  id: string;
+  status: "pending" | "confirmed" | "rejected";
+  customerId: string;
+  customerName: string;
+  customerWaId: string | null;
+  amount: number | null;
+  method: ProofMethod | null;
+  reference: string | null;
+  kind: ProofKind | null;
+  targetId: string | null;
+  targetLabel: string | null;
+  warnings: string[];
+  confirmedAmount: number | null;
+  createdAt: string;
 }
 
 export type JobStatus = "received" | "quoted" | "approved" | "in_progress" | "ready" | "collected" | "declined" | "cancelled";
@@ -444,6 +463,26 @@ export interface Repo {
   bookingById(businessId: string, bookingId: string): Promise<BookingInfo | null>;
   rescheduleBooking(bookingId: string, startsAt: Date, staffId?: string | null): Promise<BookingInfo>;
   cancelBooking(bookingId: string, reason: string | null): Promise<BookingInfo>;
+  // Proof of payment (customer screenshots)
+  paymentTargets(customerId: string): Promise<PaymentTarget[]>;
+  /** For checking a proof: the business's names, how it gets paid, and its time zone. */
+  proofSettings(businessId: string): Promise<{ names: string[]; paymentDetails: string | null; timezone: string }>;
+  earlierProofs(businessId: string, reference: string | null, sha256: string): Promise<{ sameReference: Earlier | null; samePhoto: Earlier | null }>;
+  createPaymentProof(input: {
+    businessId: string;
+    customerId: string;
+    receiptId: string;
+    sha256: string;
+    caption: string | null;
+    facts: ProofFacts | null;
+    target: PaymentTarget | null;
+    warnings: string[];
+  }): Promise<ProofInfo>;
+  paymentProofById(businessId: string, proofId: string): Promise<ProofInfo | null>;
+  /** Records the payment. Throws when it was already checked or the target isn't open. */
+  confirmPaymentProof(proofId: string, userId: string, input: { amount: number; method: PaymentMethod; kind: ProofKind; targetId: string | null }): Promise<ProofInfo>;
+  rejectPaymentProof(proofId: string, userId: string, reason: string | null): Promise<ProofInfo>;
+
   // Job cards (repairs)
   /** The customer's jobs that aren't finished with (not collected, declined or cancelled). */
   customerJobs(customerId: string): Promise<JobInfo[]>;
@@ -527,7 +566,7 @@ export interface Repo {
 
   // Expenses
   /** Stores a receipt photo; returns its id (attached to an expense when confirmed). */
-  saveReceipt(businessId: string, userId: string, data: Buffer, mimeType: string): Promise<string>;
+  saveReceipt(businessId: string, userId: string | null, data: Buffer, mimeType: string): Promise<string>;
   recordExpense(input: {
     businessId: string;
     userId: string;

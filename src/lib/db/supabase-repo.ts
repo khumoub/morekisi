@@ -4,7 +4,8 @@ import { usageMonth } from "@/lib/billing/usage";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { contentText, displayWaId, isPhoneWaId, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
-import type { BookingInfo, BusinessType, Conversation, JobInfo, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { Earlier, PaymentTarget } from "@/lib/payments/proof-match";
+import type { BookingInfo, BusinessType, Conversation, JobInfo, ProofInfo, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import { normaliseHours } from "@/lib/bookings/slots";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 import { getGateway } from "@/lib/payments/gateway";
@@ -155,6 +156,29 @@ export function toJob(r: Record<string, unknown>, total: number): JobInfo {
     lines: lines.map((l) => ({ kind: l.kind, description: l.description, qty: Number(l.qty), unitPrice: Number(l.unit_price) })),
     total,
     paid: Number(r.paid),
+    createdAt: r.created_at as string,
+  };
+}
+
+export const PROOF_SELECT =
+  "id, status, customer_id, amount, method, reference, kind, target_id, target_label, warnings, confirmed_amount, created_at, customers(name, wa_id)";
+
+export function toProof(r: Record<string, unknown>): ProofInfo {
+  const c = (Array.isArray(r.customers) ? r.customers[0] : r.customers) as { name: string; wa_id: string | null } | null;
+  return {
+    id: r.id as string,
+    status: r.status as ProofInfo["status"],
+    customerId: r.customer_id as string,
+    customerName: c?.name ?? "Customer",
+    customerWaId: c?.wa_id ?? null,
+    amount: r.amount === null ? null : Number(r.amount),
+    method: (r.method as ProofInfo["method"]) ?? null,
+    reference: (r.reference as string | null) ?? null,
+    kind: (r.kind as ProofInfo["kind"]) ?? null,
+    targetId: (r.target_id as string | null) ?? null,
+    targetLabel: (r.target_label as string | null) ?? null,
+    warnings: (r.warnings as string[] | null) ?? [],
+    confirmedAmount: r.confirmed_amount === null ? null : Number(r.confirmed_amount),
     createdAt: r.created_at as string,
   };
 }
@@ -1023,6 +1047,86 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       if (error) fail("cancelBooking", error);
       const b = data as { id: string; business_id: string };
       return (await this.bookingById(b.business_id, b.id))!;
+    },
+
+    async paymentTargets(customerId) {
+      const { data, error } = await db.rpc("payment_targets", { p_customer: customerId });
+      if (error) fail("paymentTargets", error);
+      return ((data ?? []) as { kind: PaymentTarget["kind"]; target_id: string | null; label: string; due: number }[]).map((t) => ({ kind: t.kind, targetId: t.target_id, label: t.label, due: Number(t.due) }));
+    },
+
+    async proofSettings(businessId) {
+      const { data, error } = await db.from("businesses").select("name, trading_name, payment_details, invoice_footer, timezone").eq("id", businessId).single();
+      if (error) fail("proofSettings", error);
+      return { names: [data.name, data.trading_name].filter(Boolean) as string[], paymentDetails: data.payment_details ?? data.invoice_footer ?? null, timezone: data.timezone };
+    },
+
+    async earlierProofs(businessId, reference, sha256) {
+      const earlier = (r: { created_at: string; status: string; customers: unknown } | null): Earlier | null => {
+        if (!r) return null;
+        const c = (Array.isArray(r.customers) ? r.customers[0] : r.customers) as { name: string } | null;
+        return { createdAt: r.created_at, status: r.status as Earlier["status"], customerName: c?.name ?? "a customer" };
+      };
+      const cols = "created_at, status, customers(name)";
+      const [photo, ref, online] = await Promise.all([
+        db.from("payment_proofs").select(cols).eq("business_id", businessId).eq("image_sha256", sha256).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+        reference
+          ? db.from("payment_proofs").select(cols).eq("business_id", businessId).ilike("reference", reference.replace(/[%_\\]/g, "\\$&")).neq("status", "rejected").order("created_at", { ascending: false }).limit(1).maybeSingle()
+          : Promise.resolve({ data: null }),
+        reference
+          ? db.from("payment_requests").select("paid_at, customers(name)").eq("business_id", businessId).eq("status", "paid").neq("provider", "proof").ilike("provider_ref", reference.replace(/[%_\\]/g, "\\$&")).limit(1).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+      const paidOnline = online.data as { paid_at: string; customers: unknown } | null;
+      return {
+        samePhoto: earlier(photo.data as never),
+        sameReference: earlier(ref.data as never) ?? (paidOnline ? earlier({ created_at: paidOnline.paid_at, status: "confirmed", customers: paidOnline.customers }) : null),
+      };
+    },
+
+    async createPaymentProof({ businessId, customerId, receiptId, sha256, caption, facts, target, warnings }) {
+      const { data, error } = await db
+        .from("payment_proofs")
+        .insert({
+          business_id: businessId,
+          customer_id: customerId,
+          receipt_id: receiptId,
+          image_sha256: sha256,
+          caption: caption?.slice(0, 500) ?? null,
+          amount: facts?.amount ?? null,
+          method: facts?.method ?? null,
+          reference: facts?.reference ?? null,
+          paid_on: facts?.paidOn ?? null,
+          paid_to: facts?.paidTo ?? null,
+          payer: facts?.payer ?? null,
+          kind: target?.kind ?? null,
+          target_id: target?.targetId ?? null,
+          target_label: target?.label ?? null,
+          warnings,
+        })
+        .select(PROOF_SELECT)
+        .single();
+      if (error) fail("createPaymentProof", error);
+      return toProof(data as Record<string, unknown>);
+    },
+
+    async paymentProofById(businessId, proofId) {
+      const { data } = await db.from("payment_proofs").select(PROOF_SELECT).eq("business_id", businessId).eq("id", proofId).maybeSingle();
+      return data ? toProof(data as Record<string, unknown>) : null;
+    },
+
+    async confirmPaymentProof(proofId, userId, { amount, method, kind, targetId }) {
+      const { data, error } = await db.rpc("confirm_payment_proof", { p_proof: proofId, p_user: userId, p_amount: amount, p_method: method, p_kind: kind, p_target: targetId });
+      if (error) throw new Error(error.message);
+      const p = data as { id: string; business_id: string };
+      return (await this.paymentProofById(p.business_id, p.id))!;
+    },
+
+    async rejectPaymentProof(proofId, userId, reason) {
+      const { data, error } = await db.rpc("reject_payment_proof", { p_proof: proofId, p_user: userId, p_reason: reason });
+      if (error) throw new Error(error.message);
+      const p = data as { id: string; business_id: string };
+      return (await this.paymentProofById(p.business_id, p.id))!;
     },
 
     async customerJobs(customerId) {
