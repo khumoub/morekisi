@@ -104,6 +104,11 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           <Link href="/app/reports/export" className={buttonClass("secondary")}>
             Accounting export
           </Link>
+          {current.role === "owner" && (
+            <Link href="/app/reports/lender" className={buttonClass("secondary")}>
+              Report for a loan
+            </Link>
+          )}
           <form action={sendSummaryNow}>
             <button className={buttonClass("secondary")}>Send today&apos;s summary to owners</button>
           </form>
