@@ -59,22 +59,31 @@ describe("the counter cart", () => {
   });
 });
 
+const REF = "6f1c2a52-8d0e-4b1a-9c3f-2e7d5a4b3c21";
+
 describe("checking a counter sale before saving", () => {
+  it("needs the sale's own reference and a real sale time", () => {
+    const item = { productId: P[0].id, qty: 1 };
+    expect(counterSaleProblem({ clientRef: "", items: [item], method: "cash" })).toMatch(/no reference/);
+    expect(counterSaleProblem({ clientRef: "abc", items: [item], method: "cash" })).toMatch(/no reference/);
+    expect(counterSaleProblem({ clientRef: REF, items: [item], method: "cash", soldAt: "yesterday-ish" })).toMatch(/time is not valid/);
+    expect(counterSaleProblem({ clientRef: REF, items: [item], method: "cash", soldAt: "2026-12-12T08:15:00.000Z" })).toBeNull();
+  });
   const item = { productId: P[0].id, qty: 1 };
   it("accepts a normal cash sale", () => {
-    expect(counterSaleProblem({ items: [item], method: "cash" })).toBeNull();
+    expect(counterSaleProblem({ clientRef: REF, items: [item], method: "cash" })).toBeNull();
   });
   it("refuses bad input", () => {
-    expect(counterSaleProblem({ items: [], method: "cash" })).toMatch(/at least one/);
-    expect(counterSaleProblem({ items: [{ ...item, qty: 0 }], method: "cash" })).toMatch(/more than 0/);
-    expect(counterSaleProblem({ items: [{ productId: "x", qty: 1 }], method: "cash" })).toMatch(/not valid/);
-    expect(counterSaleProblem({ items: [item, item], method: "cash" })).toMatch(/twice/);
-    expect(counterSaleProblem({ items: [item], method: "bitcoin" })).toMatch(/how the customer paid/);
-    expect(counterSaleProblem({ items: [item], method: "loyalty" })).toMatch(/how the customer paid/);
+    expect(counterSaleProblem({ clientRef: REF, items: [], method: "cash" })).toMatch(/at least one/);
+    expect(counterSaleProblem({ clientRef: REF, items: [{ ...item, qty: 0 }], method: "cash" })).toMatch(/more than 0/);
+    expect(counterSaleProblem({ clientRef: REF, items: [{ productId: "x", qty: 1 }], method: "cash" })).toMatch(/not valid/);
+    expect(counterSaleProblem({ clientRef: REF, items: [item, item], method: "cash" })).toMatch(/twice/);
+    expect(counterSaleProblem({ clientRef: REF, items: [item], method: "bitcoin" })).toMatch(/how the customer paid/);
+    expect(counterSaleProblem({ clientRef: REF, items: [item], method: "loyalty" })).toMatch(/how the customer paid/);
   });
   it("needs a customer for a sale on account", () => {
-    expect(counterSaleProblem({ items: [item], method: "credit" })).toMatch(/customer/);
-    expect(counterSaleProblem({ items: [item], method: "credit", customerId: "c1" })).toBeNull();
-    expect(counterSaleProblem({ items: [item], method: "credit", newCustomer: { name: "Kabelo", phone: "" } })).toBeNull();
+    expect(counterSaleProblem({ clientRef: REF, items: [item], method: "credit" })).toMatch(/customer/);
+    expect(counterSaleProblem({ clientRef: REF, items: [item], method: "credit", customerId: "c1" })).toBeNull();
+    expect(counterSaleProblem({ clientRef: REF, items: [item], method: "credit", newCustomer: { name: "Kabelo", phone: "" } })).toBeNull();
   });
 });

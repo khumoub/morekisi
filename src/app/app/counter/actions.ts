@@ -18,6 +18,10 @@ export interface CounterSaleResult {
   /** What happened to the WhatsApp invoice, when one was asked for. */
   invoice?: "sending" | "outside_window" | "no_whatsapp" | null;
   warning?: string;
+  /** The sale had already been recorded (sent twice). */
+  already?: boolean;
+  /** The queued sale belongs to another business than the one open now: keep it for later. */
+  otherBusiness?: boolean;
 }
 
 /** A walk-in sale from the counter screen: stock, cash-up and reports treat it like any other sale. */
@@ -26,9 +30,14 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
   const cur = current.currency;
   const problem = counterSaleProblem(input);
   if (problem) return { error: problem };
+  if (input.businessId && input.businessId !== current.businessId) return { otherBusiness: true, error: "This sale was made in another business." };
   const db = await userClient();
   const admin = adminClient();
   const biz = current.businessId;
+
+  // Sent before (the answer was lost on a weak signal): hand back the sale already recorded.
+  const { data: earlier } = await admin.from("sales").select("id, invoice_no, total").eq("business_id", biz).eq("client_ref", input.clientRef).maybeSingle();
+  if (earlier) return { sale: { id: earlier.id, invoiceNo: earlier.invoice_no, total: Number(earlier.total) }, customer: null, invoice: null, already: true };
 
   // The products must be this shop's (checked as the signed-in user, through RLS).
   const ids = input.items.map((i) => i.productId);
@@ -62,17 +71,25 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
     }
   }
 
-  const { data, error } = await admin.rpc("create_sale", {
-    p_business: biz,
-    p_user: current.userId,
-    p_customer: customer?.id ?? null,
-    p_method: input.method,
-    p_items: input.items.map((i) => ({ product_id: i.productId, qty: i.qty })),
-    p_channel: "dashboard",
-  });
+  const { data, error } = await admin
+    .rpc("create_sale_once", {
+      p_business: biz,
+      p_user: current.userId,
+      p_customer: customer?.id ?? null,
+      p_method: input.method,
+      p_items: input.items.map((i) => ({ product_id: i.productId, qty: i.qty })),
+      p_client_ref: input.clientRef,
+      p_sold_at: input.soldAt ?? null,
+    })
+    .single();
   if (error) return { error: error.message };
-  const sale = data as { id: string; invoice_no: string; total: number };
-  const result: CounterSaleResult = { sale: { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) }, customer: customer && { id: customer.id, name: customer.name }, invoice: null };
+  const { sale: row, already } = data as { sale: { id: string; invoice_no: string; total: number }; already: boolean };
+  const sale = row;
+  const result: CounterSaleResult = { sale: { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) }, customer: customer && { id: customer.id, name: customer.name }, invoice: null, already };
+  if (already) return result;
+  if (typeof input.shownTotal === "number" && input.shownTotal !== result.sale!.total) {
+    result.warning = `Prices changed before this sale was sent: the till showed ${formatMoney(input.shownTotal, cur)}, the invoice is ${formatMoney(result.sale!.total, cur)}.`;
+  }
 
   if (input.method === "credit" && customer) {
     const { data: bal } = await db.from("customer_balances").select("balance, credit_limit").eq("customer_id", customer.id).maybeSingle();

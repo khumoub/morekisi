@@ -20,6 +20,7 @@ import {
 import { formatMoney, parseMoney } from "@/lib/money";
 import { Button, buttonClass, Input, Notice } from "@/components/ui";
 import { counterSale, linkBarcode, type CounterSaleResult } from "./actions";
+import { discard, enqueue, loadQueue, newClientRef, retry, saveQueue, sendQueue, type QueuedSale, type SentSale } from "@/lib/offline-queue";
 
 interface Customer {
   id: string;
@@ -68,11 +69,16 @@ export function CounterScreen({
   customers,
   canLinkBarcodes,
   country,
+  businessId,
+  generatedAt,
 }: {
   products: CounterProduct[];
   customers: Customer[];
   canLinkBarcodes: boolean;
   country: Country;
+  businessId: string;
+  /** When the prices and stock on this page were loaded (shown when it's opened offline). */
+  generatedAt: string;
 }) {
   const cur = country.currency;
   const [products, setProducts] = useState(initialProducts);
@@ -88,9 +94,10 @@ export function CounterScreen({
   const [newCustomer, setNewCustomer] = useState<{ name: string; phone: string } | null>(null);
   const [sendInvoice, setSendInvoice] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<(CounterSaleResult & { change: number | null; method: CounterMethod }) | null>(null);
+  const [done, setDone] = useState<(CounterSaleResult & { change: number | null; method: CounterMethod; queued?: boolean; total: number }) | null>(null);
   const [pending, start] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
+  const { online, queue, sending, sent, setSent, queueSale, updateQueue, sync } = useOfflineQueue(businessId);
 
   const total = cartTotal(cart);
   const short = useMemo(() => new Set(shortages(cart, products).map((l) => l.productId)), [cart, products]);
@@ -210,18 +217,37 @@ export function CounterScreen({
 
   function complete() {
     setError(null);
+    const offline = !navigator.onLine;
+    const input = {
+      items: cart.map((l) => ({ productId: l.productId, qty: l.qty })),
+      method,
+      customerId: customer?.id ?? null,
+      newCustomer: !customer && newCustomer?.name.trim() ? newCustomer : null,
+      // an invoice sent hours later would only confuse the customer
+      sendInvoice: !offline && sendInvoice && !!(customer || newCustomer?.phone.trim()),
+      clientRef: newClientRef(),
+      soldAt: new Date().toISOString(),
+      businessId,
+      shownTotal: total,
+    };
+    // stock on this screen follows the sale, so the next customer sees shortages correctly
+    const takeStock = () => setProducts((ps) => ps.map((p) => ({ ...p, available: p.available - (cart.find((l) => l.productId === p.id)?.qty ?? 0) })));
+    const keep = () => {
+      queueSale({ input: { ...input, sendInvoice: false }, total, method, customerName: customer?.name ?? newCustomer?.name.trim() ?? null, lines: cart.length, queuedAt: input.soldAt });
+      takeStock();
+      setDone({ change, method, total, queued: true, customer: null });
+    };
+    if (offline) return keep();
     start(async () => {
-      const r = await counterSale({
-        items: cart.map((l) => ({ productId: l.productId, qty: l.qty })),
-        method,
-        customerId: customer?.id ?? null,
-        newCustomer: !customer && newCustomer?.name.trim() ? newCustomer : null,
-        sendInvoice: sendInvoice && !!(customer || newCustomer?.phone.trim()),
-      });
+      let r: CounterSaleResult;
+      try {
+        r = await counterSale(input);
+      } catch {
+        return keep(); // the connection dropped on the way: keep it on the device
+      }
       if (r.error) return setError(r.error);
-      // stock on this screen follows the sale, so the next customer sees shortages correctly
-      setProducts((ps) => ps.map((p) => ({ ...p, available: p.available - (cart.find((l) => l.productId === p.id)?.qty ?? 0) })));
-      setDone({ ...r, change, method });
+      takeStock();
+      setDone({ ...r, change, method, total });
     });
   }
 
@@ -237,6 +263,30 @@ export function CounterScreen({
     setError(null);
     setDone(null);
     setTimeout(refocus, 0);
+    if (navigator.onLine && queue.some((q) => !q.error)) sync();
+  }
+
+  // ── sale kept on the device (no internet) ──
+  if (done?.queued) {
+    return (
+      <div className="mx-auto max-w-md space-y-4 text-center">
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-6 dark:border-amber-900 dark:bg-amber-950">
+          <p className="text-4xl">📥</p>
+          <p className="mt-2 text-lg font-semibold">Sale saved on this device</p>
+          <p className="text-3xl font-bold tabular-nums">{formatMoney(done.total, cur)}</p>
+          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{methodLabel(done.method, country)}</p>
+          {done.change !== null && done.change > 0 && (
+            <p className="mt-3 text-xl font-semibold">
+              Change: <span className="tabular-nums">{formatMoney(done.change, cur)}</span>
+            </p>
+          )}
+        </div>
+        <Notice>No internet right now. The sale is sent by itself when the connection is back, and gets its invoice number then. Don&apos;t clear this browser&apos;s data until then.</Notice>
+        <Button className="w-full py-3" onClick={newSale} autoFocus>
+          New sale
+        </Button>
+      </div>
+    );
   }
 
   // ── sale finished ──
@@ -286,6 +336,21 @@ export function CounterScreen({
           Today&apos;s sales
         </Link>
       </div>
+
+      <OfflineBar
+        online={online}
+        queue={queue}
+        sending={sending}
+        sent={sent}
+        generatedAt={generatedAt}
+        timeZone={country.timezone}
+        cur={cur}
+        country={country}
+        onSync={sync}
+        onRetry={(ref) => (updateQueue((q) => retry(q, ref)), sync())}
+        onDiscard={(ref) => confirm("Delete this sale? It was never recorded, and the stock will not change.") && updateQueue((q) => discard(q, ref))}
+        onClearSent={() => setSent([])}
+      />
 
       {/* scan / search */}
       <form
@@ -601,6 +666,192 @@ function UnknownCode({
         </>
       ) : (
         <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">Search for it by name instead, and ask a manager to add the barcode.</p>
+      )}
+    </div>
+  );
+}
+
+/** Keeps offline sales in localStorage and sends them when the connection is back. */
+function useOfflineQueue(businessId: string) {
+  const [online, setOnline] = useState(true);
+  const [queue, setQueue] = useState<QueuedSale[]>([]);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<SentSale[]>([]);
+  const busy = useRef(false);
+  const queueRef = useRef<QueuedSale[]>([]);
+
+  const store = useCallback(() => {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const updateQueue = useCallback(
+    (f: (q: QueuedSale[]) => QueuedSale[]) => {
+      const s = store();
+      // re-read first: another tab may have changed it
+      const next = f(s ? loadQueue(s, businessId) : queueRef.current);
+      if (s) saveQueue(s, businessId, next);
+      queueRef.current = next;
+      setQueue(next);
+    },
+    [businessId, store],
+  );
+
+  const sync = useCallback(async () => {
+    if (busy.current || !navigator.onLine) return;
+    const s = store();
+    const waiting = (s ? loadQueue(s, businessId) : queueRef.current).filter((q) => !q.error);
+    if (!waiting.length) return;
+    busy.current = true;
+    setSending(true);
+    try {
+      const r = await sendQueue(waiting, counterSale);
+      const done = new Set(r.sent.map((x) => x.clientRef));
+      const after = new Map(r.queue.map((q) => [q.input.clientRef, q]));
+      // merge with anything queued while sending
+      updateQueue((q) => q.filter((x) => !done.has(x.input.clientRef)).map((x) => after.get(x.input.clientRef) ?? x));
+      if (r.sent.length) setSent((p) => [...p, ...r.sent]);
+      if (r.offline) setOnline(false);
+    } finally {
+      busy.current = false;
+      setSending(false);
+    }
+  }, [businessId, store, updateQueue]);
+
+  useEffect(() => {
+    const s = store();
+    const q = s ? loadQueue(s, businessId) : [];
+    queueRef.current = q;
+    setQueue(q);
+    setOnline(navigator.onLine);
+    // refresh the copy of this page kept for offline use (prices, stock, customers)
+    if (navigator.onLine) navigator.serviceWorker?.ready.then((r) => r.active?.postMessage("save-counter")).catch(() => {});
+    const up = () => (setOnline(true), sync());
+    const down = () => setOnline(false);
+    const fromOtherTab = (e: StorageEvent) => {
+      if (e.key && s && e.key.endsWith(businessId)) {
+        queueRef.current = loadQueue(s, businessId);
+        setQueue(queueRef.current);
+      }
+    };
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    window.addEventListener("storage", fromOtherTab);
+    sync();
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+      window.removeEventListener("storage", fromOtherTab);
+    };
+  }, [businessId, store, sync]);
+
+  // "online" events are unreliable on a weak signal: keep trying while sales are waiting
+  const waiting = queue.some((q) => !q.error);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => {
+      if (navigator.onLine) setOnline(true);
+      sync();
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [waiting, sync]);
+
+  const queueSale = useCallback((sale: QueuedSale) => updateQueue((q) => enqueue(q, sale)), [updateQueue]);
+  return { online, queue, sending, sent, setSent, queueSale, updateQueue, sync };
+}
+
+function OfflineBar({
+  online,
+  queue,
+  sending,
+  sent,
+  generatedAt,
+  timeZone,
+  cur,
+  country,
+  onSync,
+  onRetry,
+  onDiscard,
+  onClearSent,
+}: {
+  online: boolean;
+  queue: QueuedSale[];
+  sending: boolean;
+  sent: SentSale[];
+  generatedAt: string;
+  timeZone: string;
+  cur: Currency;
+  country: Country;
+  onSync: () => void;
+  onRetry: (clientRef: string) => void;
+  onDiscard: (clientRef: string) => void;
+  onClearSent: () => void;
+}) {
+  const waiting = queue.filter((q) => !q.error);
+  const refused = queue.filter((q) => q.error);
+  const time = (iso: string) => {
+    const d = new Date(iso);
+    const day = (x: Date) => x.toLocaleDateString("en-GB", { timeZone });
+    const opts: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", timeZone };
+    return day(d) === day(new Date()) ? d.toLocaleTimeString("en-GB", opts) : d.toLocaleString("en-GB", { ...opts, day: "numeric", month: "short" });
+  };
+  if (online && !queue.length && !sent.length) return null;
+  return (
+    <div className="mb-3 space-y-2">
+      {(!online || waiting.length > 0) && (
+        <div role="status" className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-sm ${online ? "bg-sky-50 text-sky-900 dark:bg-sky-950 dark:text-sky-200" : "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200"}`}>
+          <span>
+            {online ? "🌐 Online" : "📴 Offline: sales are saved on this device"}
+            {waiting.length > 0 && ` · ${waiting.length} sale${waiting.length === 1 ? "" : "s"} waiting to send`}
+            {!online && <span className="block text-xs opacity-80">Prices and stock as of {time(generatedAt)}</span>}
+          </span>
+          {online && waiting.length > 0 && (
+            <button type="button" className="underline" onClick={onSync} disabled={sending}>
+              {sending ? "Sending…" : "Send now"}
+            </button>
+          )}
+        </div>
+      )}
+      {refused.map((q) => (
+        <div key={q.input.clientRef} className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm dark:border-red-900 dark:bg-red-950">
+          <p>
+            <span className="font-medium">Not recorded:</span> {formatMoney(q.total, cur)} · {methodLabel(q.method as CounterMethod, country)} · {time(q.queuedAt)}
+            {q.customerName ? ` · ${q.customerName}` : ""}
+          </p>
+          <p className="text-red-800 dark:text-red-300">{q.error}</p>
+          <div className="mt-2 flex gap-3">
+            <button type="button" className="underline" onClick={() => onRetry(q.input.clientRef)}>
+              Try again
+            </button>
+            <button type="button" className="underline" onClick={() => onDiscard(q.input.clientRef)}>
+              Delete
+            </button>
+          </div>
+        </div>
+      ))}
+      {sent.length > 0 && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm dark:border-emerald-900 dark:bg-emerald-950">
+          <div className="flex items-center justify-between">
+            <p className="font-medium">✅ Sent {sent.length} offline sale{sent.length === 1 ? "" : "s"}</p>
+            <button type="button" className="underline" onClick={onClearSent}>
+              OK
+            </button>
+          </div>
+          <ul className="mt-1">
+            {sent.map((x) => (
+              <li key={x.clientRef}>
+                <a className="underline" href={`/app/sales/${x.saleId}/pdf`} target="_blank" rel="noreferrer">
+                  {x.invoiceNo}
+                </a>{" "}
+                · {formatMoney(x.total, cur)}
+                {x.warning && <span className="block text-amber-800 dark:text-amber-300">{x.warning}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );

@@ -91,12 +91,22 @@ export function changeDue(total: number, tendered: number | null): number | null
 
 const roundQty = (n: number) => Math.round(n * 1000) / 1000;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export interface CounterSaleInput {
   items: { productId: string; qty: number }[];
   method: string;
   customerId?: string | null;
   newCustomer?: { name: string; phone: string } | null;
   sendInvoice?: boolean;
+  /** Made on the device for every sale, so sending it twice records it once. */
+  clientRef: string;
+  /** When the sale was made (ISO), for sales sent later from the offline queue. */
+  soldAt?: string | null;
+  /** The business the sale was made in: a queued sale is only sent while that business is open. */
+  businessId?: string;
+  /** The total the till showed, to spot prices that changed before an offline sale was sent. */
+  shownTotal?: number;
 }
 
 /** Server-side checks before anything is written. Returns an error message, or null. */
@@ -112,5 +122,7 @@ export function counterSaleProblem(input: CounterSaleInput): string | null {
   const hasCustomer = !!input.customerId || !!input.newCustomer?.name.trim();
   if (input.method === "credit" && !hasCustomer) return "Choose the customer for a sale on account.";
   if (input.newCustomer && input.newCustomer.name.trim().length < 2) return "Enter the new customer's name.";
+  if (typeof input.clientRef !== "string" || !UUID.test(input.clientRef)) return "This sale has no reference. Reload the page and try again.";
+  if (input.soldAt != null && (typeof input.soldAt !== "string" || Number.isNaN(Date.parse(input.soldAt)))) return "The sale time is not valid.";
   return null;
 }

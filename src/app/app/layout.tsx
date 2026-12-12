@@ -4,6 +4,8 @@ import { getSession, hasRole } from "@/lib/auth/session";
 import { simulatorEnabled } from "@/lib/simulator";
 import { accessNotice } from "@/lib/billing/access";
 import { signOut, switchBusiness } from "./actions";
+import { ServiceWorker } from "@/components/service-worker";
+import { SignOutForm } from "@/components/sign-out-form";
 import type { BusinessType, Role } from "@/lib/engine/types";
 
 /** Everything about selling: hidden for savings groups and burial societies. */
@@ -84,9 +86,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
                 + New business
               </Link>
             )}
-            <form action={signOut}>
-              <button className="text-neutral-500 underline">Sign out</button>
-            </form>
+            <SignOutForm action={signOut} />
           </div>
         </div>
         <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4">
@@ -120,6 +120,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
         </div>
       )}
       <main className="mx-auto max-w-6xl px-4 py-8">{children}</main>
+      <ServiceWorker saveCounter={(SELLS as readonly BusinessType[]).includes(current.businessType)} />
     </div>
   );
 }

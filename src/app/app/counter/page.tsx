@@ -33,6 +33,8 @@ export default async function CounterPage() {
       customers={(customers.data ?? []).map((c) => ({ id: c.id, name: c.name, phone: c.phone }))}
       canLinkBarcodes={hasRole(current.role, "manager")}
       country={current.country}
+      businessId={current.businessId}
+      generatedAt={new Date().toISOString()}
     />
   );
 }
