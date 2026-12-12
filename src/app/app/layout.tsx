@@ -12,6 +12,7 @@ const nav = [
   { href: "/app", label: "Home", minRole: "staff" },
   { href: "/app/inbox", label: "Inbox", minRole: "staff" },
   { href: "/app/bookings", label: "Bookings", minRole: "staff", types: ["services", "both"] },
+  { href: "/app/jobs", label: "Jobs", minRole: "staff", types: ["services", "both"] },
   { href: "/app/orders", label: "Orders", minRole: "staff", types: ["retail", "both"] },
   { href: "/app/counter", label: "Counter", minRole: "staff" },
   { href: "/app/sales", label: "Sales", minRole: "staff" },

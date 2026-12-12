@@ -1,6 +1,7 @@
 import { displayWaId } from "@/lib/whatsapp/inbound";
 import { checkoutFlowMessage, parseCheckoutFlowReply } from "@/lib/whatsapp/flows";
 import { BK, handleBookingTap, handleBookingText } from "./bookings";
+import { handleJobTap, handleJobText } from "./jobs";
 import { interpretStore, type StoreInterpretation } from "@/lib/ai/store-intent";
 import { formatPula } from "@/lib/money";
 import { alertStaff } from "@/lib/engine/alerts";
@@ -511,6 +512,7 @@ export async function handleStore(ctx: Context): Promise<void> {
   if (c.kind === "button" || c.kind === "list") {
     const id = c.id;
     if (await handleBookingTap(ctx, customer, id)) return;
+    if (await handleJobTap(ctx, customer, id)) return;
     if (id === IDS.browse) {
       const categories = await repo.listCategories(business.id);
       if (categories.length > 0) {
@@ -630,7 +632,10 @@ export async function handleStore(ctx: Context): Promise<void> {
   }
 
   // 4. Free text
-  if (business.businessType && business.businessType !== "retail" && (await handleBookingText(ctx, customer, text))) return;
+  if (business.businessType && business.businessType !== "retail") {
+    if (!state.step && (await handleJobText(ctx, customer, text))) return;
+    if (await handleBookingText(ctx, customer, text)) return;
+  }
   const it = await understand(ctx, text);
   switch (it.intent) {
     case "greeting":

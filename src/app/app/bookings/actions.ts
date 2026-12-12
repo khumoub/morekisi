@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
-import { toE164, toWaId } from "@/lib/phone";
+import { findOrCreateCustomer } from "@/lib/customers/quick";
 import { zonedTime } from "@/lib/bookings/slots";
 import { notifyBookingCustomer } from "@/lib/bookings/service";
 import type { ActionResult } from "@/components/action-form";
@@ -33,24 +33,9 @@ export async function newBooking(_prev: ActionResult, form: FormData): Promise<A
   if (!serviceId) return { error: "Choose a service." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return { error: "Choose the day and time." };
 
-  const name = str(form, "customer_name").slice(0, 120);
-  const rawPhone = str(form, "customer_phone");
-  const phone = rawPhone ? toE164(rawPhone) : null;
-  if (rawPhone && !phone) return { error: `"${rawPhone}" is not a phone number. Use e.g. 71 234 567.` };
-  if (!name && !phone) return { error: "Enter the customer's name or phone number." };
-
-  let customer: { id: string } | null = null;
-  if (phone) ({ data: customer } = await db.from("customers").select("id").eq("business_id", biz).eq("wa_id", toWaId(phone)).maybeSingle());
-  if (!customer && name && !phone) ({ data: customer } = await db.from("customers").select("id").eq("business_id", biz).ilike("name", name).limit(1).maybeSingle());
-  if (!customer) {
-    const { data, error } = await db
-      .from("customers")
-      .insert({ business_id: biz, name: name || rawPhone, phone, wa_id: phone ? toWaId(phone) : null, source: "manual" })
-      .select("id")
-      .single();
-    if (error) return { error: error.message };
-    customer = data;
-  }
+  const customer = await findOrCreateCustomer(db, biz, str(form, "customer_name"), str(form, "customer_phone"));
+  if ("error" in customer) return { error: customer.error };
+  const phone = customer.phone;
 
   const { data: b } = await db.from("businesses").select("timezone").eq("id", biz).single();
   const { data, error } = await admin.rpc("create_booking", {

@@ -83,6 +83,30 @@ export interface BookingSetup {
   staff: BookableStaff[];
 }
 
+export type JobStatus = "received" | "quoted" | "approved" | "in_progress" | "ready" | "collected" | "declined" | "cancelled";
+
+/** A job card: work done on a customer's item (repairs, alterations...). */
+export interface JobInfo {
+  id: string;
+  jobNo: string;
+  status: JobStatus;
+  item: string;
+  itemRef: string | null;
+  problem: string | null;
+  promisedOn: string | null;
+  staffId: string | null;
+  staffName: string | null;
+  customerId: string;
+  customerName: string;
+  customerWaId: string | null;
+  lines: { kind: "part" | "labour"; description: string; qty: number; unitPrice: number }[];
+  /** What the customer pays, VAT included. */
+  total: number;
+  /** Paid online before collection. */
+  paid: number;
+  createdAt: string;
+}
+
 export type BookingStatus = "pending" | "confirmed" | "completed" | "cancelled" | "no_show";
 
 export interface BookingInfo {
@@ -420,10 +444,16 @@ export interface Repo {
   bookingById(businessId: string, bookingId: string): Promise<BookingInfo | null>;
   rescheduleBooking(bookingId: string, startsAt: Date, staffId?: string | null): Promise<BookingInfo>;
   cancelBooking(bookingId: string, reason: string | null): Promise<BookingInfo>;
+  // Job cards (repairs)
+  /** The customer's jobs that aren't finished with (not collected, declined or cancelled). */
+  customerJobs(customerId: string): Promise<JobInfo[]>;
+  jobById(businessId: string, jobId: string): Promise<JobInfo | null>;
+  /** The customer approved or declined a quote. Throws when it was already answered. */
+  respondJobQuote(jobId: string, approve: boolean): Promise<JobInfo>;
   createPaymentLink(input: {
     businessId: string;
     customerId: string;
-    kind: "balance" | "order" | "layby" | "booking";
+    kind: "balance" | "order" | "layby" | "booking" | "job";
     targetId: string | null;
     amount: number;
     description: string;

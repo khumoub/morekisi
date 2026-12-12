@@ -2,7 +2,7 @@ import { handleInbound } from "@/lib/engine/handle";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { JsonRequest, LlmProvider, TextRequest } from "@/lib/ai/provider";
 import type { SpeechToText } from "@/lib/stt";
-import type { BookingInfo, BusinessType, Conversation, CustomerMatch, ServiceInfo, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { BookingInfo, BusinessType, JobInfo, Conversation, CustomerMatch, ServiceInfo, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InboundContent, InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { DEFAULT_HOURS, type WeekHours } from "@/lib/bookings/slots";
@@ -129,6 +129,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   };
 
   const bookings: BookingInfo[] = [];
+  const jobs: JobInfo[] = [];
   const services = opts.services ?? [];
   const staffName = (id: string | null) => Object.values(staff).find((u) => u.id === id)?.name ?? null;
   const overlaps = (b: BookingInfo, staffId: string | null, start: Date, end: Date) =>
@@ -541,6 +542,19 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       b.status = "cancelled";
       return structuredClone(b);
     },
+    async customerJobs(customerId) {
+      return structuredClone(jobs.filter((j) => j.customerId === customerId && !["collected", "declined", "cancelled"].includes(j.status)));
+    },
+    async jobById(_b, id) {
+      const j = jobs.find((x) => x.id === id);
+      return j ? structuredClone(j) : null;
+    },
+    async respondJobQuote(id, approve) {
+      const j = jobs.find((x) => x.id === id)!;
+      if (j.status !== "quoted") throw new Error("this quote has already been answered");
+      j.status = approve ? "approved" : "declined";
+      return structuredClone(j);
+    },
     async createPaymentLink(input) {
       if (!opts.payments) return null;
       paymentLinks.push(input);
@@ -760,5 +774,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, bookings, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
+  return { repo, bookings, jobs, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
 }

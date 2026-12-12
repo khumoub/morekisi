@@ -4,7 +4,7 @@ import { usageMonth } from "@/lib/billing/usage";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { contentText, displayWaId, isPhoneWaId, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
-import type { BookingInfo, BusinessType, Conversation, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { BookingInfo, BusinessType, Conversation, JobInfo, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import { normaliseHours } from "@/lib/bookings/slots";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 import { getGateway } from "@/lib/payments/gateway";
@@ -131,6 +131,41 @@ export function toBooking(r: Record<string, unknown>): BookingInfo {
     customerName: one<{ name: string }>(r.customers)?.name ?? "Customer",
     customerWaId: one<{ wa_id: string | null }>(r.customers)?.wa_id ?? null,
   };
+}
+
+export const JOB_SELECT =
+  "id, job_no, status, item, item_ref, problem, promised_on, staff_id, customer_id, paid, created_at, business_users!job_cards_staff_id_fkey(name), customers(name, wa_id), job_card_lines(id, kind, description, qty, unit_price)";
+
+export function toJob(r: Record<string, unknown>, total: number): JobInfo {
+  const one = <T,>(v: unknown) => (Array.isArray(v) ? v[0] : v) as T | null;
+  const lines = ((r.job_card_lines as { id: number; kind: "part" | "labour"; description: string; qty: number; unit_price: number }[] | null) ?? []).sort((a, b) => a.id - b.id);
+  return {
+    id: r.id as string,
+    jobNo: r.job_no as string,
+    status: r.status as JobInfo["status"],
+    item: r.item as string,
+    itemRef: (r.item_ref as string | null) ?? null,
+    problem: (r.problem as string | null) ?? null,
+    promisedOn: (r.promised_on as string | null) ?? null,
+    staffId: (r.staff_id as string | null) ?? null,
+    staffName: one<{ name: string }>(r.business_users)?.name ?? null,
+    customerId: r.customer_id as string,
+    customerName: one<{ name: string }>(r.customers)?.name ?? "Customer",
+    customerWaId: one<{ wa_id: string | null }>(r.customers)?.wa_id ?? null,
+    lines: lines.map((l) => ({ kind: l.kind, description: l.description, qty: Number(l.qty), unitPrice: Number(l.unit_price) })),
+    total,
+    paid: Number(r.paid),
+    createdAt: r.created_at as string,
+  };
+}
+
+/** Jobs with their totals (VAT included). */
+export async function loadJobs(db: SupabaseClient, rows: Record<string, unknown>[]): Promise<JobInfo[]> {
+  if (rows.length === 0) return [];
+  const { data, error } = await db.from("job_card_totals").select("job_id, total").in("job_id", rows.map((r) => r.id as string));
+  if (error) throw new Error(`job totals: ${error.message}`);
+  const totals = new Map((data ?? []).map((t) => [t.job_id as string, Number(t.total)]));
+  return rows.map((r) => toJob(r, totals.get(r.id as string) ?? 0));
 }
 
 /** The engine's Repo, backed by Supabase with the service-role client. */
@@ -988,6 +1023,30 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       if (error) fail("cancelBooking", error);
       const b = data as { id: string; business_id: string };
       return (await this.bookingById(b.business_id, b.id))!;
+    },
+
+    async customerJobs(customerId) {
+      const { data, error } = await db
+        .from("job_cards")
+        .select(JOB_SELECT)
+        .eq("customer_id", customerId)
+        .not("status", "in", "(collected,declined,cancelled)")
+        .order("created_at", { ascending: false })
+        .limit(10);
+      if (error) fail("customerJobs", error);
+      return loadJobs(db, data as Record<string, unknown>[]);
+    },
+
+    async jobById(businessId, jobId) {
+      const { data } = await db.from("job_cards").select(JOB_SELECT).eq("business_id", businessId).eq("id", jobId).maybeSingle();
+      return data ? (await loadJobs(db, [data as Record<string, unknown>]))[0] : null;
+    },
+
+    async respondJobQuote(jobId, approve) {
+      const { data, error } = await db.rpc("respond_job_quote", { p_job: jobId, p_approve: approve });
+      if (error) throw new Error(error.message);
+      const j = data as { id: string; business_id: string };
+      return (await this.jobById(j.business_id, j.id))!;
     },
 
     async createLayby({ businessId, userId, customerId, items, deposit, method }) {

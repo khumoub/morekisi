@@ -482,3 +482,58 @@ describe("bookings on the real database", () => {
     }
   });
 });
+
+describe("job cards on the real database", () => {
+  it("staff quote a repair, the customer approves on WhatsApp, and collection invoices the parts and labour", async () => {
+    const { data: seed } = await db.from("products").select("id, business_id").eq("sku", "NAIL75").single();
+    const biz = seed!.business_id;
+    const { data: before } = await db.from("businesses").select("business_type").eq("id", biz).single();
+    const { data: owner } = await db.from("business_users").select("id").eq("business_id", biz).eq("phone", `+${OWNER}`).single();
+    const customer = `2677${(run + 11) % 10_000_000}`.padEnd(11, "0");
+    let jobId = "";
+    try {
+      await db.from("businesses").update({ business_type: "both" }).eq("id", biz);
+      await say(customer, "hi"); // the customer exists and is inside the 24-hour window
+      const { data: c } = await db.from("customers").select("id").eq("business_id", biz).eq("wa_id", customer).single();
+      const { data: job, error } = await db.rpc("create_job_card", {
+        p_business: biz, p_user: owner!.id, p_customer: c!.id, p_item: `Gate motor ${run}`, p_item_ref: "SN-1", p_problem: "Won't open", p_staff: owner!.id,
+      });
+      expect(error).toBeNull();
+      jobId = (job as { id: string }).id;
+      await db.from("job_card_lines").insert([
+        { job_id: jobId, kind: "part", product_id: seed!.id, description: "Nails", qty: 1, unit_price: 5000 },
+        { job_id: jobId, kind: "labour", description: "Repair", qty: 1, unit_price: 25000 },
+      ]);
+      await db.rpc("set_job_status", { p_job: jobId, p_status: "quoted" });
+
+      const mine = await repo.customerJobs(c!.id);
+      expect(mine.map((j) => [j.item, j.status, j.total, j.staffName, j.lines.length])).toEqual([[`Gate motor ${run}`, "quoted", (await db.rpc("job_total", { p_job: jobId })).data, "Neo Molefe", 2]]);
+
+      await say(customer, { kind: "button", id: `job:ok:${jobId}`, title: "✅ Approve" });
+      const reply = sent.filter((x) => x.to === customer).at(-1)!.msg;
+      expect(reply.type === "text" && reply.text).toContain("We'll go ahead");
+      const alert = sent.filter((x) => x.to === OWNER).at(-1)!.msg;
+      expect(JSON.stringify(alert)).toContain("Quote approved");
+      const { data: approved } = await db.from("job_cards").select("status").eq("id", jobId).single();
+      expect(approved!.status).toBe("approved");
+
+      const nailsBefore = await onHand("NAIL75");
+      const { data: sale, error: collectErr } = await db.rpc("collect_job", { p_job: jobId, p_user: owner!.id, p_method: "cash" });
+      expect(collectErr).toBeNull();
+      expect(await onHand("NAIL75")).toBe(nailsBefore - 1);
+      const { data: items } = await db.from("sale_items").select("description, line_total").eq("sale_id", (sale as { id: string }).id).order("line_total");
+      expect(items!.map((i) => i.description)).toEqual(["Nails", "Repair"]);
+    } finally {
+      if (jobId) {
+        const { data: j } = await db.from("job_cards").select("sale_id").eq("id", jobId).single();
+        await db.from("job_cards").delete().eq("id", jobId);
+        if (j?.sale_id) {
+          await db.from("stock_movements").delete().eq("sale_id", j.sale_id);
+          await db.from("sale_items").delete().eq("sale_id", j.sale_id);
+          await db.from("sales").delete().eq("id", j.sale_id);
+        }
+      }
+      await db.from("businesses").update({ business_type: before!.business_type }).eq("id", biz);
+    }
+  });
+});
