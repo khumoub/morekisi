@@ -12,7 +12,10 @@ import { periodRange } from "@/lib/periods";
  */
 
 export interface PeriodReport {
+  /** Net of returns; count is invoices only. */
   sales: { count: number; revenue: number; vat: number; grossProfit: number; credit: number };
+  /** Credit notes in the period: how many and how much was given back (positive). */
+  returns: { count: number; total: number };
   paymentsReceived: number;
   byDay: { date: string; revenue: number; count: number }[];
   byMethod: { method: string; revenue: number; count: number }[];
@@ -28,7 +31,7 @@ export async function periodReport(businessId: string, from: Date, to: Date, tim
   const [sales, payments, top, cashUps, expenses] = await Promise.all([
     db
       .from("sales")
-      .select("created_at, total, vat_amount, subtotal_excl, cost_total, payment_method, business_users(name)")
+      .select("created_at, total, vat_amount, subtotal_excl, cost_total, payment_method, kind, business_users!sales_created_by_fkey(name)")
       .eq("business_id", businessId)
       .eq("status", "completed")
       .gte("created_at", from.toISOString())
@@ -59,6 +62,7 @@ export async function periodReport(businessId: string, from: Date, to: Date, tim
     vat: Number(s.vat_amount),
     profit: Number(s.subtotal_excl) - Number(s.cost_total),
     method: s.payment_method as string,
+    isSale: s.kind !== "credit_note",
     staff: (s.business_users as unknown as { name: string } | null)?.name ?? "—",
   }));
 
@@ -67,7 +71,7 @@ export async function periodReport(businessId: string, from: Date, to: Date, tim
     for (const r of rows) {
       const g = m.get(key(r)) ?? { revenue: 0, count: 0 };
       g.revenue += r.total;
-      g.count += 1;
+      if (r.isSale) g.count += 1;
       m.set(key(r), g);
     }
     return m;
@@ -80,12 +84,13 @@ export async function periodReport(businessId: string, from: Date, to: Date, tim
 
   return {
     sales: {
-      count: rows.length,
+      count: rows.filter((r) => r.isSale).length,
       revenue: rows.reduce((t, r) => t + r.total, 0),
       vat: rows.reduce((t, r) => t + r.vat, 0),
       grossProfit: rows.reduce((t, r) => t + r.profit, 0),
       credit: rows.filter((r) => r.method === "credit").reduce((t, r) => t + r.total, 0),
     },
+    returns: { count: rows.filter((r) => !r.isSale).length, total: -rows.filter((r) => !r.isSale).reduce((t, r) => t + r.total, 0) },
     paymentsReceived: (payments.data ?? []).reduce((t, p) => t + Number(p.amount), 0),
     byDay: [...new Set(days)].map((date) => ({ date, revenue: byDayMap.get(date)?.revenue ?? 0, count: byDayMap.get(date)?.count ?? 0 })),
     byMethod: [...group((r) => r.method).entries()].map(([method, g]) => ({ method, ...g })).sort((a, b) => b.revenue - a.revenue),
@@ -118,12 +123,14 @@ export interface Ageing {
 export async function debtorAgeing(businessId: string, now: Date): Promise<Ageing> {
   const db = adminClient();
   const [credit, payments, customers] = await Promise.all([
-    db.from("sales").select("customer_id, created_at, total").eq("business_id", businessId).eq("status", "completed").eq("payment_method", "credit").order("created_at"),
+    db.from("sales").select("customer_id, created_at, total, kind").eq("business_id", businessId).eq("status", "completed").eq("payment_method", "credit").order("created_at"),
     db.from("payments").select("customer_id, amount").eq("business_id", businessId),
     db.from("customers").select("id, name").eq("business_id", businessId),
   ]);
   const paid = new Map<string, number>();
   for (const p of payments.data ?? []) paid.set(p.customer_id, (paid.get(p.customer_id) ?? 0) + Number(p.amount));
+  // goods returned to the account settle it like a payment
+  for (const s of credit.data ?? []) if (s.kind === "credit_note") paid.set(s.customer_id, (paid.get(s.customer_id) ?? 0) - Number(s.total));
   const names = new Map((customers.data ?? []).map((c) => [c.id, c.name]));
 
   const buckets = [
@@ -135,6 +142,7 @@ export async function debtorAgeing(businessId: string, now: Date): Promise<Agein
   const perCustomer = new Map<string, { owed: number; oldestDays: number }>();
   const remainingPaid = new Map(paid);
   for (const s of credit.data ?? []) {
+    if (s.kind === "credit_note") continue;
     let open = Number(s.total);
     const credit = remainingPaid.get(s.customer_id) ?? 0;
     const used = Math.min(credit, open);
@@ -177,6 +185,7 @@ export async function dailySummaryText(businessId: string, shopName: string, now
     `Sales: *${formatMoney(r.sales.revenue, cur)}* from ${r.sales.count} invoice${r.sales.count === 1 ? "" : "s"}`,
     `Gross profit: *${formatMoney(r.sales.grossProfit, cur)}*`,
     ...(r.expenses.total ? [`Expenses: ${formatMoney(r.expenses.total, cur)}`] : []),
+    ...(r.returns.count ? [`Returns: ${formatMoney(r.returns.total, cur)} (${r.returns.count} credit note${r.returns.count === 1 ? "" : "s"})`] : []),
     ...(r.sales.credit ? [`On credit: ${formatMoney(r.sales.credit, cur)}`] : []),
     ...(r.paymentsReceived ? [`Payments received: ${formatMoney(r.paymentsReceived, cur)}`] : []),
     `Cash-up: ${!cash ? "not done yet" : cash.difference === 0 ? "✅ balanced" : cash.difference < 0 ? `⚠️ ${formatMoney(-cash.difference, cur)} short` : `⬆️ ${formatMoney(cash.difference, cur)} over`}`,

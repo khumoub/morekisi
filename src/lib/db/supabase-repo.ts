@@ -285,7 +285,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
         db.from("orders").select("order_no, created_at, order_items(product_id, description, qty)").eq("business_id", businessId).eq("customer_id", customerId)
           .not("status", "in", "(rejected,cancelled)").order("created_at", { ascending: false }).limit(1).maybeSingle(),
         db.from("sales").select("invoice_no, created_at, sale_items(product_id, description, qty)").eq("business_id", businessId).eq("customer_id", customerId)
-          .eq("status", "completed").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+          .eq("status", "completed").eq("kind", "sale").order("created_at", { ascending: false }).limit(1).maybeSingle(),
       ]);
       if (orders.error) fail("lastPurchase", orders.error);
       if (sales.error) fail("lastPurchase", sales.error);
@@ -881,6 +881,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
         .select("id, invoice_no, total, created_at, payment_method")
         .eq("customer_id", customerId)
         .eq("status", "completed")
+        .eq("kind", "sale")
         .order("created_at", { ascending: false })
         .limit(limit);
       if (error) fail("customerInvoices", error);
@@ -1416,7 +1417,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       const [sales, user] = await Promise.all([
         db
           .from("sales")
-          .select("total, subtotal_excl")
+          .select("total, subtotal_excl, kind")
           .eq("business_id", businessId)
           .eq("created_by", userId)
           .eq("status", "completed")
@@ -1427,7 +1428,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       if (sales.error) fail("staffSales", sales.error);
       const rows = sales.data ?? [];
       return {
-        count: rows.length,
+        count: rows.filter((r) => r.kind !== "credit_note").length,
         salesExcl: rows.reduce((t, r) => t + Number(r.subtotal_excl), 0),
         total: rows.reduce((t, r) => t + Number(r.total), 0),
         commissionBp: Number(user.data?.commission_bp ?? 0),

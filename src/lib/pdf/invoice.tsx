@@ -5,7 +5,9 @@ import { country, currencyOf, methodName } from "@/lib/countries";
 /** Shape returned by the `invoice_data(sale_id)` and `quote_data(quote_id)` database functions. */
 export interface InvoiceData {
   /** "quote" draws a quotation (no payment, a validity date); default is an invoice. */
-  kind?: "invoice" | "quote" | "purchase_order";
+  kind?: "invoice" | "quote" | "purchase_order" | "credit_note";
+  /** Credit notes: the invoice the goods were returned from. */
+  credit_for?: string | null;
   notes?: string | null;
   valid_until?: string;
   business: {
@@ -79,8 +81,11 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
   const cur = currencyOf(b.country);
   const isQuote = data.kind === "quote";
   const isPO = data.kind === "purchase_order";
-  const isTaxInvoice = b.vat_registered && !isQuote && !isPO;
-  const title = isPO ? "PURCHASE ORDER" : isQuote ? "QUOTATION" : isTaxInvoice ? "TAX INVOICE" : "INVOICE";
+  const isCN = data.kind === "credit_note";
+  const isTaxInvoice = b.vat_registered && !isQuote && !isPO && !isCN;
+  const title = isCN ? "CREDIT NOTE" : isPO ? "PURCHASE ORDER" : isQuote ? "QUOTATION" : isTaxInvoice ? "TAX INVOICE" : "INVOICE";
+  // a credit note is stored with negative amounts; it shows what is given back
+  const amt = (n: number) => formatMoney(isCN ? Math.abs(n) : n, cur);
   const validUntil = data.valid_until
     ? new Date(`${data.valid_until}T12:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
     : null;
@@ -110,12 +115,13 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
             <Text style={s.title}>{title}</Text>
             <Text style={{ textAlign: "right", fontFamily: "Helvetica-Bold", fontSize: 12 }}>{sale.invoice_no}</Text>
             <Text style={[s.muted, { textAlign: "right" }]}>{date}</Text>
+            {isCN && data.credit_for && <Text style={[s.muted, { textAlign: "right" }]}>For invoice {data.credit_for}</Text>}
           </View>
         </View>
 
         <View style={s.row}>
           <View style={s.box}>
-            <Text style={s.label}>{isPO ? "Supplier" : isQuote ? "Prepared for" : "Bill to"}</Text>
+            <Text style={s.label}>{isPO ? "Supplier" : isQuote ? "Prepared for" : isCN ? "Credit to" : "Bill to"}</Text>
             <Text>{customer ? customer.name : isQuote ? "—" : "Cash customer"}</Text>
             {customer?.company && <Text style={s.muted}>{customer.company}</Text>}
             {customer?.phone && <Text style={s.muted}>{customer.phone}</Text>}
@@ -133,12 +139,18 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
             </View>
           ) : (
             <View style={s.box}>
-              <Text style={s.label}>Payment</Text>
-              <Text>{sale.payment_method ? (PAYMENT_LABEL[sale.payment_method] ?? methodName(sale.payment_method, country(b.country))) : "—"}</Text>
+              <Text style={s.label}>{isCN ? "Refund" : "Payment"}</Text>
+              <Text>
+                {isCN && sale.payment_method === "credit"
+                  ? "Credited to account"
+                  : sale.payment_method
+                    ? (PAYMENT_LABEL[sale.payment_method] ?? methodName(sale.payment_method, country(b.country)))
+                    : "—"}
+              </Text>
             </View>
           )}
           <View style={s.box}>
-            <Text style={s.label}>{isPO ? "Ordered by" : "Served by"}</Text>
+            <Text style={s.label}>{isPO ? "Ordered by" : isCN ? "Issued by" : "Served by"}</Text>
             <Text>{data.served_by ?? "—"}</Text>
           </View>
         </View>
@@ -153,9 +165,9 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
           {items.map((it, i) => (
             <View key={i} style={s.tr} wrap={false}>
               <Text style={s.cDesc}>{it.description}</Text>
-              <Text style={s.cQty}>{qty(Number(it.qty))}</Text>
+              <Text style={s.cQty}>{qty(Math.abs(Number(it.qty)))}</Text>
               <Text style={s.cPrice}>{formatMoney(it.unit_price, cur)}</Text>
-              <Text style={s.cTotal}>{formatMoney(it.line_total, cur)}</Text>
+              <Text style={s.cTotal}>{amt(it.line_total)}</Text>
             </View>
           ))}
         </View>
@@ -165,17 +177,17 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
             <>
               <View style={s.totalRow}>
                 <Text style={s.muted}>Subtotal (excl. VAT)</Text>
-                <Text>{formatMoney(sale.subtotal_excl, cur)}</Text>
+                <Text>{amt(sale.subtotal_excl)}</Text>
               </View>
               <View style={s.totalRow}>
                 <Text style={s.muted}>VAT {b.vat_rate_bp / 100}%</Text>
-                <Text>{formatMoney(sale.vat_amount, cur)}</Text>
+                <Text>{amt(sale.vat_amount)}</Text>
               </View>
             </>
           )}
           <View style={[s.totalRow, s.grand]}>
-            <Text>Total</Text>
-            <Text>{formatMoney(sale.total, cur)}</Text>
+            <Text>{isCN ? "Total credited" : "Total"}</Text>
+            <Text>{amt(sale.total)}</Text>
           </View>
           {data.balance_after !== null && (
             <View style={s.totalRow}>
@@ -186,6 +198,11 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
         </View>
 
         <View style={s.footer} fixed>
+          {isCN && (
+            <Text style={{ marginBottom: 4, color: "#374151" }}>
+              Goods returned{data.notes ? `: ${data.notes}` : ""}. This credit note reduces invoice {data.credit_for ?? ""}{b.vat_registered ? " and the VAT on it" : ""}.
+            </Text>
+          )}
           {isPO && (
             <Text style={{ marginBottom: 4, color: "#374151" }}>
               {data.notes ? `${data.notes} · ` : ""}Please confirm availability, price and delivery date by replying on WhatsApp. Quote {sale.invoice_no} on your invoice.

@@ -7,7 +7,7 @@ export interface StatementData {
   customer: { name: string; phone: string | null; company: string | null };
   generatedAt: string;
   /** Oldest first. */
-  rows: { at: string; kind: "invoice" | "payment"; ref: string; detail: string; debit: number; credit: number }[];
+  rows: { at: string; kind: "invoice" | "payment" | "credit_note"; ref: string; detail: string; debit: number; credit: number }[];
 }
 
 const GREY = "#6b7280";
@@ -73,7 +73,7 @@ function StatementDocument({ data }: { data: StatementData }) {
             <View key={i} style={s.tr} wrap={false}>
               <Text style={s.cDate}>{day(r.at, tz)}</Text>
               <Text style={s.cRef}>{r.ref}</Text>
-              <Text style={s.cDetail}>{r.kind === "invoice" ? "Invoice" : `Payment (${r.detail})`}</Text>
+              <Text style={s.cDetail}>{r.kind === "invoice" ? "Invoice" : r.kind === "credit_note" ? `Credit note: ${r.detail}` : `Payment (${r.detail})`}</Text>
               <Text style={s.cMoney}>{r.debit ? formatMoney(r.debit, cur) : ""}</Text>
               <Text style={s.cMoney}>{r.credit ? formatMoney(r.credit, cur) : ""}</Text>
               <Text style={s.cMoney}>{formatMoney(r.balance, cur)}</Text>

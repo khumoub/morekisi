@@ -26,7 +26,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
 
   const [{ data: statement }, { data: sales }, { data: quotes }] = await Promise.all([
     db.rpc("customer_statement", { p_customer: id }),
-    db.from("sales").select("id, invoice_no, created_at, payment_method, total, status").eq("customer_id", id).order("created_at", { ascending: false }).limit(50),
+    db.from("sales").select("id, invoice_no, created_at, payment_method, total, status, kind").eq("customer_id", id).order("created_at", { ascending: false }).limit(50),
     db.from("quotations").select("id, quote_no, created_at, total, status").eq("customer_id", id).order("created_at", { ascending: false }).limit(20),
   ]);
 
@@ -93,7 +93,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                       <td className="py-2">{fmtDate(r.at, false, tz)}</td>
                       <td className="py-2">
                         {r.ref}
-                        {r.kind === "payment" && <span className="text-neutral-400"> · {r.detail}</span>}
+                        {(r.kind === "payment" || r.kind === "credit_note") && <span className="text-neutral-400"> · {r.detail}</span>}
                       </td>
                       <td className="py-2 text-right tabular-nums">{Number(r.debit) ? formatMoney(Number(r.debit), cur) : ""}</td>
                       <td className="py-2 text-right tabular-nums text-emerald-700">{Number(r.credit) ? formatMoney(Number(r.credit), cur) : ""}</td>
@@ -117,7 +117,15 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                       {s.invoice_no}
                     </a>
                     <span className="text-neutral-500">{fmtDate(s.created_at, false, tz)}</span>
-                    <span>{s.status === "void" ? <Badge tone="red">void</Badge> : methodName(s.payment_method, current.country)}</span>
+                    <span>
+                      {s.status === "void" ? (
+                        <Badge tone="red">void</Badge>
+                      ) : s.kind === "credit_note" ? (
+                        <Badge tone="amber">{s.payment_method === "credit" ? "return to account" : `return · ${methodName(s.payment_method, current.country)}`}</Badge>
+                      ) : (
+                        methodName(s.payment_method, current.country)
+                      )}
+                    </span>
                     <span className="tabular-nums">{formatMoney(Number(s.total), cur)}</span>
                   </li>
                 ))}

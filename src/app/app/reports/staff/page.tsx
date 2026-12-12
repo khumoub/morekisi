@@ -26,7 +26,7 @@ export default async function StaffReportPage({ searchParams }: { searchParams: 
     db.from("business_users").select("id, name, role, commission_bp").eq("business_id", current.businessId).eq("active", true).order("name"),
     db.from("shifts").select("user_id, clock_in, clock_out").eq("business_id", current.businessId).gte("clock_in", from.toISOString()).lt("clock_in", to.toISOString()),
     db.from("shifts").select("user_id, clock_in").eq("business_id", current.businessId).is("clock_out", null),
-    db.from("sales").select("created_by, total, subtotal_excl").eq("business_id", current.businessId).eq("status", "completed").gte("created_at", from.toISOString()).lt("created_at", to.toISOString()).limit(20000),
+    db.from("sales").select("created_by, total, subtotal_excl, kind").eq("business_id", current.businessId).eq("status", "completed").gte("created_at", from.toISOString()).lt("created_at", to.toISOString()).limit(20000),
   ]);
 
   const rows = (people ?? []).map((p) => {
@@ -39,7 +39,7 @@ export default async function StaffReportPage({ searchParams }: { searchParams: 
       ...p,
       days,
       ms,
-      count: sold.length,
+      count: sold.filter((s) => s.kind !== "credit_note").length,
       total: sold.reduce((t, s) => t + Number(s.total), 0),
       excl,
       commission: commission(excl, p.commission_bp),

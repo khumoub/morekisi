@@ -145,7 +145,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       </div>
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Stat label="Sales" value={formatMoney(r.sales.revenue, cur)} note={`${r.sales.count} invoice${r.sales.count === 1 ? "" : "s"} · average ${formatMoney(r.sales.count ? Math.round(r.sales.revenue / r.sales.count) : 0, cur)}`} />
+        <Stat label="Sales" value={formatMoney(r.sales.revenue, cur)} note={`${r.sales.count} invoice${r.sales.count === 1 ? "" : "s"} · average ${formatMoney(r.sales.count ? Math.round((r.sales.revenue + r.returns.total) / r.sales.count) : 0, cur)}${r.returns.count ? ` · after ${formatMoney(r.returns.total, cur)} returns` : ""}`} />
         <Stat label="Gross profit" value={formatMoney(r.sales.grossProfit, cur)} note={`${margin}% margin on sales excl. VAT`} />
         <Stat label="Sold on credit" value={formatMoney(r.sales.credit, cur)} note={`Payments received: ${formatMoney(r.paymentsReceived, cur)}`} />
         <Stat label="Expenses" value={formatMoney(r.expenses.total, cur)} note={r.expenses.vat ? `incl. VAT ${formatMoney(r.expenses.vat, cur)}` : "Fuel, rent, wages…"} />

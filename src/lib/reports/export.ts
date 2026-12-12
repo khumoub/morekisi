@@ -11,7 +11,7 @@ import { methodName } from "@/lib/countries";
  */
 
 export const EXPORTS = {
-  sales: "Sales (one row per invoice)",
+  sales: "Sales (one row per invoice; credit notes for returns are negative)",
   sale_lines: "Sales lines (one row per product sold)",
   payments: "Money received from customers (payments and lay-bye instalments)",
   expenses: "Expenses",
@@ -46,19 +46,24 @@ export async function exportCsv(kind: ExportKind, businessId: string, fromDate: 
   if (kind === "sales") {
     const { data, error } = await db
       .from("sales")
-      .select("invoice_no, created_at, payment_method, status, subtotal_excl, vat_amount, total, cost_total, void_reason, customers(name), business_users(name)")
+      .select("invoice_no, created_at, payment_method, status, subtotal_excl, vat_amount, total, cost_total, void_reason, kind, credit_for, return_reason, customers(name), business_users!sales_created_by_fkey(name)")
       .eq("business_id", businessId)
       .gte("created_at", from)
       .lt("created_at", to)
       .order("created_at")
       .limit(50000);
     if (error) throw new Error(error.message);
+    // credit notes name the invoice they are for (which may be outside the range)
+    const originals = [...new Set(data.map((s) => s.credit_for).filter(Boolean))] as string[];
+    const { data: orig } = originals.length ? await db.from("sales").select("id, invoice_no").in("id", originals) : { data: [] };
+    const invoiceNo = new Map((orig ?? []).map((o) => [o.id, o.invoice_no]));
     return toCsv(
-      ["Invoice", "Date", "Time", "Customer", "Payment", "Status", "Excl. VAT", "VAT", "Total", "Cost of goods", "Gross profit", "Recorded by", "Void reason"],
+      ["Invoice", "Date", "Time", "Customer", "Payment", "Status", "Excl. VAT", "VAT", "Total", "Cost of goods", "Gross profit", "Recorded by", "Void reason", "Type", "Credit note for", "Return reason"],
       data.map((s) => [
         s.invoice_no, localDate(s.created_at, timeZone), localTime(s.created_at, timeZone), nameOf(s.customers) || "Cash customer",
-        methodName(s.payment_method), s.status, pula(Number(s.subtotal_excl)), pula(Number(s.vat_amount)), pula(Number(s.total)),
+        s.kind === "credit_note" && s.payment_method === "credit" ? "Credited to account" : methodName(s.payment_method), s.status, pula(Number(s.subtotal_excl)), pula(Number(s.vat_amount)), pula(Number(s.total)),
         pula(Number(s.cost_total)), pula(Number(s.subtotal_excl) - Number(s.cost_total)), nameOf(s.business_users), s.void_reason,
+        s.kind === "credit_note" ? "Credit note" : "Invoice", s.credit_for ? (invoiceNo.get(s.credit_for) ?? "") : "", s.return_reason,
       ]),
     );
   }

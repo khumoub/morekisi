@@ -52,7 +52,7 @@ export async function statementPdf(customerId: string): Promise<Response> {
     business: customer.businesses as unknown as StatementData["business"],
     customer: { name: customer.name, phone: customer.phone, company: customer.company },
     generatedAt: new Date().toISOString(),
-    rows: (rows as { at: string; kind: "invoice" | "payment"; ref: string; detail: string; debit: number; credit: number }[]).map((r) => ({
+    rows: (rows as { at: string; kind: "invoice" | "payment" | "credit_note"; ref: string; detail: string; debit: number; credit: number }[]).map((r) => ({
       ...r,
       debit: Number(r.debit),
       credit: Number(r.credit),

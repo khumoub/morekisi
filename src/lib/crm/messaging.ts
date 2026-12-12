@@ -62,7 +62,7 @@ export async function segmentRecipients(businessId: string, segment: Segment, no
   }
   if (segment.kind === "recent" || segment.kind === "lapsed") {
     const since = new Date(now.getTime() - segment.days * 86_400_000).toISOString();
-    const { data: sales } = await db.from("sales").select("customer_id, created_at").eq("business_id", businessId).eq("status", "completed").not("customer_id", "is", null);
+    const { data: sales } = await db.from("sales").select("customer_id, created_at").eq("business_id", businessId).eq("status", "completed").eq("kind", "sale").not("customer_id", "is", null);
     const recent = new Set((sales ?? []).filter((s) => s.created_at >= since).map((s) => s.customer_id));
     const ever = new Set((sales ?? []).map((s) => s.customer_id));
     list = list.filter((c) => (segment.kind === "recent" ? recent.has(c.id) : ever.has(c.id) && !recent.has(c.id)));
