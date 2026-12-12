@@ -4,7 +4,8 @@ import { usageMonth } from "@/lib/billing/usage";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { contentText, displayWaId, isPhoneWaId, type InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
-import type { Conversation, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { BookingInfo, BusinessType, Conversation, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import { normaliseHours } from "@/lib/bookings/slots";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 import { getGateway } from "@/lib/payments/gateway";
 import { orangeConfigFor, startOrangePayment } from "@/lib/payments/orange-money-service";
@@ -107,6 +108,31 @@ function toLayby(r: Record<string, unknown>): LaybyInfo {
   };
 }
 
+export const BOOKING_SELECT =
+  "id, booking_no, status, service_id, staff_id, starts_at, ends_at, price, deposit, deposit_paid, hold_until, customer_id, products(name), business_users!bookings_staff_id_fkey(name), customers(name, wa_id)";
+
+export function toBooking(r: Record<string, unknown>): BookingInfo {
+  const one = <T,>(v: unknown) => (Array.isArray(v) ? v[0] : v) as T | null;
+  return {
+    id: r.id as string,
+    bookingNo: r.booking_no as string,
+    status: r.status as BookingInfo["status"],
+    serviceId: r.service_id as string,
+    serviceName: one<{ name: string }>(r.products)?.name ?? "Service",
+    staffId: (r.staff_id as string | null) ?? null,
+    staffName: one<{ name: string }>(r.business_users)?.name ?? null,
+    startsAt: r.starts_at as string,
+    endsAt: r.ends_at as string,
+    price: Number(r.price),
+    deposit: Number(r.deposit),
+    depositPaid: Number(r.deposit_paid),
+    holdUntil: (r.hold_until as string | null) ?? null,
+    customerId: r.customer_id as string,
+    customerName: one<{ name: string }>(r.customers)?.name ?? "Customer",
+    customerWaId: one<{ wa_id: string | null }>(r.customers)?.wa_id ?? null,
+  };
+}
+
 /** The engine's Repo, backed by Supabase with the service-role client. */
 export function supabaseRepo(db: SupabaseClient): Repo {
   return {
@@ -114,7 +140,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       const { data, error } = await db
         .from("wa_accounts")
         .select(
-          "phone_number_id, token_secret_id, checkout_flow_id, businesses(id, name, welcome_message, plan, status, trial_ends_at, paid_until, plans(ai_calls))",
+          "phone_number_id, token_secret_id, checkout_flow_id, businesses(id, name, welcome_message, business_type, plan, status, trial_ends_at, paid_until, plans(ai_calls))",
         )
         .eq("phone_number_id", phoneNumberId)
         .eq("active", true)
@@ -125,6 +151,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
         id: string;
         name: string;
         welcome_message: string | null;
+        business_type: BusinessType;
         plan: string;
         status: SubscriptionStatus;
         trial_ends_at: string;
@@ -152,6 +179,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
           paused: access.blocked,
           aiAllowed: aiAllowed(used, aiLimit),
           checkoutFlowId: (data.checkout_flow_id as string | null) ?? null,
+          businessType: b.business_type,
         },
         account: { phoneNumberId: data.phone_number_id, tokenSecretId: data.token_secret_id },
       };
@@ -877,6 +905,89 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       const { error } = await db.from("payment_requests").insert({ business_id: businessId, ref, kind, target_id: targetId, customer_id: customerId, amount, description, provider: gateway.name, provider_ref: providerRef, url });
       if (error) fail("createPaymentLink", error);
       return url;
+    },
+
+    async bookingSetup(businessId) {
+      const [b, services, staff] = await Promise.all([
+        db.from("businesses").select("timezone, opening_hours, slot_minutes, booking_notice_minutes, booking_days_ahead").eq("id", businessId).single(),
+        db.from("products").select("id, name, sell_price, duration_minutes, deposit").eq("business_id", businessId).eq("kind", "service").eq("active", true).eq("show_in_shop", true).order("name"),
+        db.from("business_users").select("id, name, work_hours").eq("business_id", businessId).eq("active", true).eq("bookable", true).order("created_at"),
+      ]);
+      if (b.error) fail("bookingSetup", b.error);
+      if (services.error) fail("bookingSetup services", services.error);
+      if (staff.error) fail("bookingSetup staff", staff.error);
+      return {
+        rules: {
+          hours: normaliseHours(b.data.opening_hours),
+          slotMinutes: b.data.slot_minutes,
+          minNoticeMinutes: b.data.booking_notice_minutes,
+          maxDaysAhead: b.data.booking_days_ahead,
+          timezone: b.data.timezone,
+        },
+        services: services.data.map((x) => ({ id: x.id, name: x.name, price: Number(x.sell_price), minutes: x.duration_minutes ?? 30, deposit: Number(x.deposit) })),
+        staff: staff.data.map((x) => ({ id: x.id, name: x.name, hours: x.work_hours ? normaliseHours(x.work_hours) : null })),
+      };
+    },
+
+    async busyTimes(businessId, from, to) {
+      const { data, error } = await db
+        .from("bookings")
+        .select("staff_id, starts_at, ends_at, status, hold_until, deposit, deposit_paid")
+        .eq("business_id", businessId)
+        .in("status", ["pending", "confirmed"])
+        .lt("starts_at", to.toISOString())
+        .gt("ends_at", from.toISOString());
+      if (error) fail("busyTimes", error);
+      // A hold whose deposit wasn't paid in time is released on the next booking: treat it as free already.
+      const now = Date.now();
+      return data.filter((x) => !(x.status === "pending" && x.hold_until && new Date(x.hold_until).getTime() < now && Number(x.deposit_paid) < Number(x.deposit))).map((x) => ({ staffId: x.staff_id, start: new Date(x.starts_at), end: new Date(x.ends_at) }));
+    },
+
+    async createBooking({ businessId, customerId, serviceId, staffId, startsAt, source, notes, userId }) {
+      const { data, error } = await db.rpc("create_booking", {
+        p_business: businessId,
+        p_customer: customerId,
+        p_service: serviceId,
+        p_staff: staffId,
+        p_starts_at: startsAt.toISOString(),
+        p_source: source,
+        p_notes: notes ?? null,
+        p_user: userId ?? null,
+      });
+      if (error) throw new Error(/slot_taken|bookings_no_overlap/.test(error.message) ? "slot_taken" : error.message);
+      return (await this.bookingById(businessId, (data as { id: string }).id))!;
+    },
+
+    async customerBookings(customerId) {
+      const { data, error } = await db
+        .from("bookings")
+        .select(BOOKING_SELECT)
+        .eq("customer_id", customerId)
+        .in("status", ["pending", "confirmed"])
+        .gt("ends_at", new Date().toISOString())
+        .order("starts_at")
+        .limit(10);
+      if (error) fail("customerBookings", error);
+      return data.map((r) => toBooking(r as Record<string, unknown>));
+    },
+
+    async bookingById(businessId, bookingId) {
+      const { data } = await db.from("bookings").select(BOOKING_SELECT).eq("business_id", businessId).eq("id", bookingId).maybeSingle();
+      return data ? toBooking(data as Record<string, unknown>) : null;
+    },
+
+    async rescheduleBooking(bookingId, startsAt, staffId) {
+      const { data, error } = await db.rpc("reschedule_booking", { p_booking: bookingId, p_starts_at: startsAt.toISOString(), p_staff: staffId ?? null });
+      if (error) throw new Error(/slot_taken|bookings_no_overlap/.test(error.message) ? "slot_taken" : error.message);
+      const b = data as { id: string; business_id: string };
+      return (await this.bookingById(b.business_id, b.id))!;
+    },
+
+    async cancelBooking(bookingId, reason) {
+      const { data, error } = await db.rpc("cancel_booking", { p_booking: bookingId, p_reason: reason });
+      if (error) fail("cancelBooking", error);
+      const b = data as { id: string; business_id: string };
+      return (await this.bookingById(b.business_id, b.id))!;
     },
 
     async createLayby({ businessId, userId, customerId, items, deposit, method }) {

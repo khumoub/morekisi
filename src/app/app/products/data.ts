@@ -12,6 +12,9 @@ export interface ProductRow {
   active: boolean;
   show_in_shop: boolean;
   track_stock: boolean;
+  kind: "product" | "service";
+  duration_minutes: number | null;
+  deposit: number;
   description: string | null;
   aliases: string[];
   category_id: string | null;
@@ -25,7 +28,7 @@ export interface ProductRow {
 }
 
 const COLUMNS =
-  "id, sku, barcode, name, unit, sell_price, reorder_level, active, show_in_shop, track_stock, description, aliases, category_id";
+  "id, sku, barcode, name, unit, sell_price, reorder_level, active, show_in_shop, track_stock, kind, duration_minutes, deposit, description, aliases, category_id";
 
 /** Products with stock levels, category names and (for managers) cost prices. */
 export async function loadProducts(businessId: string, withCosts: boolean, ids?: string[]): Promise<ProductRow[]> {

@@ -1,5 +1,6 @@
 import { displayWaId } from "@/lib/whatsapp/inbound";
 import { checkoutFlowMessage, parseCheckoutFlowReply } from "@/lib/whatsapp/flows";
+import { BK, handleBookingTap, handleBookingText } from "./bookings";
 import { interpretStore, type StoreInterpretation } from "@/lib/ai/store-intent";
 import { formatPula } from "@/lib/money";
 import { alertStaff } from "@/lib/engine/alerts";
@@ -101,7 +102,7 @@ async function setState(ctx: Context, patch: Partial<ConversationState>) {
 }
 
 async function clearFlow(ctx: Context) {
-  await setState(ctx, { step: undefined, productId: undefined, pendingQty: undefined, checkout: undefined });
+  await setState(ctx, { step: undefined, productId: undefined, pendingQty: undefined, checkout: undefined, booking: undefined });
 }
 
 function availability(p: Pick<ShopProduct, "available">): string {
@@ -117,16 +118,36 @@ function cartTotal(lines: CartLine[]) {
 }
 
 async function sendMenu(ctx: Context, intro?: string): Promise<void> {
+  const type = ctx.business.businessType ?? "retail";
   const welcome =
     ctx.business.welcomeMessage ??
-    `Welcome to *${ctx.business.name}* 👋\nBrowse our products, ask for a quotation or chat to our team.`;
+    (type === "services"
+      ? `Welcome to *${ctx.business.name}* 👋\nBook an appointment, see your bookings or chat to our team.`
+      : type === "both"
+        ? `Welcome to *${ctx.business.name}* 👋\nBook an appointment, browse our products or chat to our team.`
+        : `Welcome to *${ctx.business.name}* 👋\nBrowse our products, ask for a quotation or chat to our team.`);
+  const body = intro ? `${intro}\n\n${welcome}` : welcome;
+  if (type === "services") {
+    await ctx.reply({
+      type: "buttons",
+      body,
+      footer: "Type “book”, “my bookings” or “my account”",
+      buttons: [
+        { id: BK.start, title: "📅 Book" },
+        { id: BK.mine, title: "🗓️ My bookings" },
+        { id: IDS.human, title: "Talk to a person" },
+      ],
+    });
+    return;
+  }
   await ctx.reply({
     type: "buttons",
-    body: intro ? `${intro}\n\n${welcome}` : welcome,
-    footer: "Type “cart”, “my orders”, “same as last time” or “my account”",
+    body,
+    footer: type === "both" ? "Type “my bookings”, “cart”, “my orders” or “quote”" : "Type “cart”, “my orders”, “same as last time” or “my account”",
     buttons: [
+      ...(type === "both" ? [{ id: BK.start, title: "📅 Book" }] : []),
       { id: IDS.browse, title: "Browse products" },
-      { id: IDS.quote, title: "Request a quote" },
+      ...(type === "both" ? [] : [{ id: IDS.quote, title: "Request a quote" }]),
       { id: IDS.human, title: "Talk to a person" },
     ],
   });
@@ -489,6 +510,7 @@ export async function handleStore(ctx: Context): Promise<void> {
   // 1. Buttons and list picks
   if (c.kind === "button" || c.kind === "list") {
     const id = c.id;
+    if (await handleBookingTap(ctx, customer, id)) return;
     if (id === IDS.browse) {
       const categories = await repo.listCategories(business.id);
       if (categories.length > 0) {
@@ -608,6 +630,7 @@ export async function handleStore(ctx: Context): Promise<void> {
   }
 
   // 4. Free text
+  if (business.businessType && business.businessType !== "retail" && (await handleBookingText(ctx, customer, text))) return;
   const it = await understand(ctx, text);
   switch (it.intent) {
     case "greeting":

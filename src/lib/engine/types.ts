@@ -2,6 +2,7 @@ import type { InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { LlmProvider } from "@/lib/ai/provider";
 import type { InvoiceData } from "@/lib/pdf/invoice";
+import type { BookableStaff, Busy, SlotRules } from "@/lib/bookings/slots";
 
 /** Drivers only use WhatsApp, for the deliveries assigned to them. */
 export type Role = "owner" | "manager" | "staff" | "driver";
@@ -16,7 +17,11 @@ export interface Business {
   aiAllowed?: boolean;
   /** The shop's published WhatsApp Flow for checkout details; null → ask step by step. */
   checkoutFlowId?: string | null;
+  /** What the business sells: products (cart and orders), services (bookings) or both. */
+  businessType?: BusinessType;
 }
+
+export type BusinessType = "retail" | "services" | "both";
 
 export interface WaAccount {
   phoneNumberId: string;
@@ -47,8 +52,56 @@ export interface ConversationState {
   pendingQty?: number;
   /** Checkout answers collected so far. */
   checkout?: CheckoutState;
+  /** Booking answers collected so far (services businesses). */
+  booking?: BookingState;
   /** Wrong "join <code>" attempts from this chat (capped, so codes can't be guessed). */
   joinFails?: number;
+}
+
+export interface BookingState {
+  serviceId?: string;
+  /** Who with; null = anyone available (or the business has nobody set to take bookings). */
+  staffId?: string | null;
+  date?: string;
+  /** ISO instant the customer picked, waiting for "Book it". */
+  startsAt?: string;
+  /** Changing the time of this booking instead of making a new one. */
+  rescheduleId?: string;
+}
+
+export interface ServiceInfo {
+  id: string;
+  name: string;
+  price: number; // thebe
+  minutes: number;
+  deposit: number; // thebe
+}
+
+export interface BookingSetup {
+  rules: SlotRules;
+  services: ServiceInfo[];
+  staff: BookableStaff[];
+}
+
+export type BookingStatus = "pending" | "confirmed" | "completed" | "cancelled" | "no_show";
+
+export interface BookingInfo {
+  id: string;
+  bookingNo: string;
+  status: BookingStatus;
+  serviceId: string;
+  serviceName: string;
+  staffId: string | null;
+  staffName: string | null;
+  startsAt: string;
+  endsAt: string;
+  price: number;
+  deposit: number;
+  depositPaid: number;
+  holdUntil: string | null;
+  customerId: string;
+  customerName: string;
+  customerWaId: string | null;
 }
 
 export interface CheckoutState {
@@ -357,10 +410,20 @@ export interface Repo {
   receivePurchaseOrder(businessId: string, poNo: string, userId: string): Promise<{ ok: true; supplier: string; lines: number } | { ok: false; message: string }>;
 
   // Online payments (null when no gateway is configured)
+  // Bookings (services businesses)
+  bookingSetup(businessId: string): Promise<BookingSetup>;
+  busyTimes(businessId: string, from: Date, to: Date): Promise<Busy[]>;
+  /** Throws Error("slot_taken") when someone else just took the time. */
+  createBooking(input: { businessId: string; customerId: string; serviceId: string; staffId: string | null; startsAt: Date; source: "whatsapp" | "dashboard"; notes?: string | null; userId?: string | null }): Promise<BookingInfo>;
+  /** Upcoming bookings that can still be changed (pending or confirmed). */
+  customerBookings(customerId: string): Promise<BookingInfo[]>;
+  bookingById(businessId: string, bookingId: string): Promise<BookingInfo | null>;
+  rescheduleBooking(bookingId: string, startsAt: Date, staffId?: string | null): Promise<BookingInfo>;
+  cancelBooking(bookingId: string, reason: string | null): Promise<BookingInfo>;
   createPaymentLink(input: {
     businessId: string;
     customerId: string;
-    kind: "balance" | "order" | "layby";
+    kind: "balance" | "order" | "layby" | "booking";
     targetId: string | null;
     amount: number;
     description: string;

@@ -4,18 +4,22 @@ import { getSession, hasRole } from "@/lib/auth/session";
 import { simulatorEnabled } from "@/lib/simulator";
 import { accessNotice } from "@/lib/billing/access";
 import { signOut, switchBusiness } from "./actions";
+import type { BusinessType, Role } from "@/lib/engine/types";
+
+type NavItem = { href: string; label: string; minRole: Role; types?: readonly BusinessType[]; labels?: Partial<Record<BusinessType, string>> };
 
 const nav = [
   { href: "/app", label: "Home", minRole: "staff" },
   { href: "/app/inbox", label: "Inbox", minRole: "staff" },
-  { href: "/app/orders", label: "Orders", minRole: "staff" },
+  { href: "/app/bookings", label: "Bookings", minRole: "staff", types: ["services", "both"] },
+  { href: "/app/orders", label: "Orders", minRole: "staff", types: ["retail", "both"] },
   { href: "/app/counter", label: "Counter", minRole: "staff" },
   { href: "/app/sales", label: "Sales", minRole: "staff" },
   { href: "/app/quotations", label: "Quotations", minRole: "staff" },
   { href: "/app/laybys", label: "Lay-byes", minRole: "staff" },
   { href: "/app/customers", label: "Customers", minRole: "staff" },
   { href: "/app/expenses", label: "Expenses", minRole: "staff" },
-  { href: "/app/products", label: "Products", minRole: "staff" },
+  { href: "/app/products", label: "Products", minRole: "staff", labels: { services: "Services", both: "Products & services" } },
   { href: "/app/purchases", label: "Purchasing", minRole: "manager" },
   { href: "/app/reports", label: "Reports", minRole: "manager" },
   { href: "/app/marketing", label: "Marketing", minRole: "manager" },
@@ -26,7 +30,7 @@ const nav = [
   { href: "/app/settings/social", label: "Facebook & Instagram", minRole: "owner" },
   { href: "/app/settings/payments", label: "Online payments", minRole: "owner" },
   { href: "/billing", label: "Plan & billing", minRole: "owner" },
-] as const;
+] as const satisfies readonly NavItem[];
 
 const simulatorLink = { href: "/app/simulator", label: "💬 Chat simulator", minRole: "staff" } as const;
 
@@ -77,15 +81,15 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           </div>
         </div>
         <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4">
-          {[...nav, ...(simulatorEnabled() ? [simulatorLink] : [])]
-            .filter((n) => hasRole(current.role, n.minRole))
+          {([...nav, ...(simulatorEnabled() ? [simulatorLink] : [])] as NavItem[])
+            .filter((n) => hasRole(current.role, n.minRole) && (!n.types || n.types.includes(current.businessType)))
             .map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
                 className="whitespace-nowrap rounded-t-md px-3 py-2 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800"
               >
-                {n.label}
+                {n.labels?.[current.businessType] ?? n.label}
               </Link>
             ))}
         </nav>

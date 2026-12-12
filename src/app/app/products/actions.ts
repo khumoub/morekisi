@@ -57,6 +57,9 @@ const productSchema = z.object({
   aliases: text(300),
   show_in_shop: z.string().optional(),
   active: z.string().optional(),
+  kind: z.enum(["product", "service"]).optional().default("product"),
+  duration_minutes: qty,
+  deposit: money,
 });
 
 function firstError(e: z.ZodError) {
@@ -71,6 +74,11 @@ export async function saveProduct(_prev: ActionResult, form: FormData): Promise<
   const p = parsed.data;
   if (p.sell_price === null) return { error: "Enter a selling price." };
   if (p.opening_stock !== null && p.opening_stock < 0) return { error: "Opening stock can't be negative." };
+  const service = p.kind === "service";
+  if (service && (p.duration_minutes === null || !Number.isInteger(p.duration_minutes) || p.duration_minutes < 5 || p.duration_minutes > 720)) {
+    return { error: "Enter how many minutes the service takes (5 to 720)." };
+  }
+  if (service && p.deposit !== null && p.deposit > p.sell_price) return { error: "The deposit can't be more than the price." };
 
   const db = await userClient();
   const biz = session.current.businessId;
@@ -102,6 +110,10 @@ export async function saveProduct(_prev: ActionResult, form: FormData): Promise<
       : [],
     show_in_shop: p.show_in_shop === "on",
     active: p.id ? p.active === "on" : true,
+    kind: p.kind,
+    track_stock: !service,
+    duration_minutes: service ? p.duration_minutes : null,
+    deposit: service ? (p.deposit ?? 0) : 0,
     ...(p.cost_price !== null && { cost_price: p.cost_price }),
   };
 
@@ -115,7 +127,7 @@ export async function saveProduct(_prev: ActionResult, form: FormData): Promise<
       .select("id")
       .single();
     if (error) return { error: friendly(error.message) };
-    if (p.opening_stock) {
+    if (p.opening_stock && !service) {
       const { error: mErr } = await db.from("stock_movements").insert({
         business_id: biz,
         product_id: data.id,

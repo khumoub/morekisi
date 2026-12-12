@@ -35,8 +35,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader
-        title="Products"
-        description={`${all.filter((p) => p.active).length} active products`}
+        title={current.businessType === "services" ? "Services" : current.businessType === "both" ? "Products & services" : "Products"}
+        description={`${all.filter((p) => p.active).length} active`}
         actions={
           canEdit && (
             <>
@@ -50,7 +50,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                 Import spreadsheet
               </Link>
               <Link href="/app/products/new" className={buttonClass()}>
-                Add product
+                {current.businessType === "services" ? "Add service" : "Add product"}
               </Link>
             </>
           )

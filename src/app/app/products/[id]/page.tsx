@@ -56,7 +56,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
         <div className="space-y-6 lg:col-span-2">
           {canEdit ? (
             <Card>
-              <ProductForm product={product} categories={categories} />
+              <ProductForm product={product} categories={categories} businessType={current.businessType} />
             </Card>
           ) : (
             <Card>

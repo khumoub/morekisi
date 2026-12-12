@@ -6,6 +6,7 @@ import { userClient } from "@/lib/db/user";
 import type { Role } from "@/lib/engine/types";
 import { hasRole } from "./roles";
 import { accessFor, type Access, type SubscriptionStatus } from "@/lib/billing/access";
+import type { BusinessType } from "@/lib/engine/types";
 
 export const BUSINESS_COOKIE = "mk_business";
 
@@ -16,6 +17,7 @@ export interface Membership {
   name: string;
   role: Role;
   plan: string;
+  businessType: BusinessType;
   access: Access;
 }
 
@@ -41,7 +43,7 @@ export const loadSession = cache(async (): Promise<Session> => {
 
   const { data, error } = await db
     .from("business_users")
-    .select("id, name, role, business_id, businesses(name, plan, status, trial_ends_at, paid_until)")
+    .select("id, name, role, business_id, businesses(name, plan, status, trial_ends_at, paid_until, business_type)")
     .eq("auth_user_id", user.id)
     .eq("active", true);
   if (error) throw new Error(error.message);
@@ -53,6 +55,7 @@ export const loadSession = cache(async (): Promise<Session> => {
       status: SubscriptionStatus;
       trial_ends_at: string;
       paid_until: string | null;
+      business_type: BusinessType;
     };
     return {
       businessId: m.business_id,
@@ -61,6 +64,7 @@ export const loadSession = cache(async (): Promise<Session> => {
       name: m.name,
       role: m.role as Role,
       plan: b.plan,
+      businessType: b.business_type,
       access: accessFor({ plan: b.plan, status: b.status, trialEndsAt: b.trial_ends_at, paidUntil: b.paid_until }),
     };
   });

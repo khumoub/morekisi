@@ -25,16 +25,34 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
       <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Morekisi</p>
-      <h1 className="mt-1 text-2xl font-semibold">Set up your shop</h1>
+      <h1 className="mt-1 text-2xl font-semibold">Set up your business</h1>
       <p className="mb-6 mt-1 text-sm text-neutral-500">
-        Your shop gets its own private account with a 14-day free trial. You can add products, staff and your WhatsApp number next. If you work at a shop that already uses Morekisi,
-        ask the owner to add your number instead.
+        Your business gets its own private account with a 14-day free trial. You can add products or services, staff and your WhatsApp number next. If you work at a business
+        that already uses Morekisi, ask the owner to add your number instead.
       </p>
       <Card>
-        <ActionForm action={createBusiness} submitLabel="Create my shop">
-          <Field label="Shop name">
+        <ActionForm action={createBusiness} submitLabel="Create my business">
+          <Field label="Business name">
             <Input name="name" placeholder="Molefe Hardware" required autoFocus />
           </Field>
+          <fieldset className="space-y-2">
+            <legend className="mb-1 text-sm font-medium">What does your business do?</legend>
+            {(
+              [
+                ["retail", "We sell products", "Shops, hardware, spares, clothing: stock, orders on WhatsApp, deliveries."],
+                ["services", "We offer services", "Salons, barbers, mechanics, cleaners, tutors, clinics: bookings on WhatsApp with reminders."],
+                ["both", "Both", "For example a salon that also sells hair products, or a garage that sells parts."],
+              ] as const
+            ).map(([value, label, hint]) => (
+              <label key={value} className="flex cursor-pointer gap-3 rounded-lg border border-neutral-200 p-3 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50 dark:border-neutral-700 dark:has-[:checked]:bg-emerald-950">
+                <input type="radio" name="business_type" value={value} defaultChecked={value === "retail"} className="mt-1" />
+                <span>
+                  <span className="block text-sm font-medium">{label}</span>
+                  <span className="block text-xs text-neutral-500">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
           <Field label="Your name">
             <Input name="owner_name" placeholder="Neo Molefe" required />
           </Field>

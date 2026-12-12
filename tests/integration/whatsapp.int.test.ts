@@ -429,3 +429,56 @@ describe("Orange Money on the real database", () => {
     }
   });
 });
+
+describe("bookings on the real database", () => {
+  it("a customer books a service on WhatsApp, can't double-book the slot, then moves and cancels it", async () => {
+    const { data: seed } = await db.from("products").select("business_id").eq("sku", "NAIL75").single();
+    const biz = seed!.business_id;
+    const { data: before } = await db.from("businesses").select("business_type").eq("id", biz).single();
+    const { data: owner } = await db.from("business_users").select("id, bookable").eq("business_id", biz).eq("phone", `+${OWNER}`).single();
+    const { data: svc } = await db
+      .from("products")
+      .insert({ business_id: biz, name: `Fitting ${run}`, sell_price: 15000, kind: "service", track_stock: false, duration_minutes: 60, deposit: 0 })
+      .select("id")
+      .single();
+    try {
+      await db.from("businesses").update({ business_type: "both" }).eq("id", biz);
+      await db.from("business_users").update({ bookable: true }).eq("id", owner!.id);
+      const customer = `2677${(run + 7) % 10_000_000}`.padEnd(11, "0");
+
+      await say(customer, `I want to book fitting ${run}`);
+      let m = sent.at(-1)!.msg;
+      const day = m.type === "list" ? m.sections[0].rows[0].id : "";
+      expect(day).toMatch(/^bk:day:\d{4}-\d{2}-\d{2}$/);
+      await say(customer, { kind: "list", id: day, title: "day" });
+      m = sent.at(-1)!.msg;
+      const time = m.type === "list" ? m.sections[0].rows[0].id : "";
+      expect(time).toMatch(/^bk:time:/);
+      await say(customer, { kind: "list", id: time, title: "time" });
+      await say(customer, { kind: "button", id: "bk:ok", title: "Book it" });
+      expect(sent.filter((x) => x.to === customer).at(-1)!.msg).toMatchObject({ type: "text" });
+
+      const { data: rows } = await db.from("bookings").select("id, status, staff_id, starts_at, booking_no").eq("service_id", svc!.id);
+      expect(rows).toHaveLength(1);
+      expect(rows![0]).toMatchObject({ status: "confirmed", staff_id: owner!.id });
+      const booked = rows![0];
+
+      // the same slot can't be booked again, even straight through the repo
+      const { data: c } = await db.from("customers").select("id").eq("business_id", biz).eq("wa_id", customer).single();
+      await expect(repo.createBooking({ businessId: biz, customerId: c!.id, serviceId: svc!.id, staffId: owner!.id, startsAt: new Date(booked.starts_at), source: "dashboard" })).rejects.toThrow("slot_taken");
+
+      const mine = await repo.customerBookings(c!.id);
+      expect(mine.map((b) => [b.bookingNo, b.serviceName, b.staffName])).toEqual([[booked.booking_no, `Fitting ${run}`, "Neo Molefe"]]);
+      const later = new Date(new Date(booked.starts_at).getTime() + 2 * 3_600_000);
+      expect((await repo.rescheduleBooking(booked.id, later)).startsAt).toBe(later.toISOString().replace(".000Z", "+00:00"));
+      await say(customer, { kind: "button", id: `bk:cancelyes:${booked.id}`, title: "Yes" });
+      const { data: done } = await db.from("bookings").select("status, cancel_reason").eq("id", booked.id).single();
+      expect(done).toEqual({ status: "cancelled", cancel_reason: "cancelled by the customer" });
+    } finally {
+      await db.from("bookings").delete().eq("service_id", svc!.id);
+      await db.from("products").delete().eq("id", svc!.id);
+      await db.from("businesses").update({ business_type: before!.business_type }).eq("id", biz);
+      await db.from("business_users").update({ bookable: owner!.bookable }).eq("id", owner!.id);
+    }
+  });
+});

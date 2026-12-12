@@ -1,6 +1,7 @@
 import { ActionForm } from "@/components/action-form";
 import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui";
 import type { ProductRow } from "./data";
+import type { BusinessType } from "@/lib/engine/types";
 import { saveProduct } from "./actions";
 
 const pula = (thebe: number | null | undefined) => (thebe == null ? "" : (thebe / 100).toFixed(2));
@@ -8,16 +9,37 @@ const pula = (thebe: number | null | undefined) => (thebe == null ? "" : (thebe 
 export function ProductForm({
   product,
   categories,
+  businessType = "retail",
 }: {
   product?: ProductRow;
   categories: { id: string; name: string }[];
+  businessType?: BusinessType;
 }) {
   const isNew = !product;
+  const kind = product?.kind ?? (businessType === "services" ? "service" : "product");
   return (
-    <ActionForm action={saveProduct} submitLabel={isNew ? "Add product" : "Save changes"}>
+    <ActionForm action={saveProduct} submitLabel={isNew ? (kind === "service" ? "Add service" : "Add product") : "Save changes"}>
       {product && <input type="hidden" name="id" value={product.id} />}
+      {businessType !== "retail" ? (
+        <div className="grid gap-4 rounded-lg bg-neutral-50 p-3 sm:grid-cols-3 dark:bg-neutral-800/50">
+          <Field label="This is a">
+            <Select name="kind" defaultValue={kind}>
+              <option value="service">Service (booked)</option>
+              <option value="product">Product (stock)</option>
+            </Select>
+          </Field>
+          <Field label="Takes (minutes)" hint="Services only: how long a booking lasts.">
+            <Input name="duration_minutes" inputMode="numeric" defaultValue={product?.duration_minutes ?? ""} placeholder="45" />
+          </Field>
+          <Field label="Deposit to book (P)" hint="Services only. Paid by link on WhatsApp; 0 = none.">
+            <Input name="deposit" inputMode="decimal" defaultValue={pula(product?.deposit ?? 0)} placeholder="0.00" />
+          </Field>
+        </div>
+      ) : (
+        <input type="hidden" name="kind" value={kind} />
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Product name">
+        <Field label={kind === "service" ? "Name" : "Product name"}>
           <Input name="name" defaultValue={product?.name} placeholder="Cement 42.5N 50kg" required />
         </Field>
         <Field label="Code / SKU" hint="Optional. Used to match products when importing.">

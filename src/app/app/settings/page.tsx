@@ -4,7 +4,8 @@ import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { formatDeliveryAreas, type DeliveryArea } from "@/lib/delivery-areas";
 import { ActionForm } from "@/components/action-form";
-import { Card, Checkbox, Field, Input, PageHeader, Textarea } from "@/components/ui";
+import { Card, Checkbox, Field, Input, PageHeader, Select, Textarea } from "@/components/ui";
+import { formatHours, normaliseHours } from "@/lib/bookings/slots";
 import { saveSettings } from "./actions";
 
 export const metadata = { title: "Shop settings · Morekisi" };
@@ -124,6 +125,54 @@ export default async function SettingsPage() {
                 defaultValue={formatDeliveryAreas((b.delivery_areas ?? []) as DeliveryArea[])}
                 placeholder={"Tlokweng = 150\nMogoditshane = 200"}
               />
+            </Field>
+          </div>
+        </Card>
+
+        <Card>
+          <h2 className="mb-1 font-semibold">What you sell and bookings</h2>
+          <p className="mb-4 text-sm text-neutral-500">
+            Service businesses take bookings on WhatsApp: customers pick a service, a person, a day and a time, and get reminders. Add services under{" "}
+            {b.business_type === "retail" ? "Products" : "Services"} and choose who takes bookings under Staff.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Kind of business">
+              <Select name="business_type" defaultValue={b.business_type}>
+                <option value="retail">We sell products</option>
+                <option value="services">We offer services (bookings)</option>
+                <option value="both">Both</option>
+              </Select>
+            </Field>
+            <Field label="Opening hours" hint="One line per day or range of days, e.g. “Mon-Fri 08:00-17:00”, “Sun closed”.">
+              <Textarea name="opening_hours" rows={4} defaultValue={formatHours(normaliseHours(b.opening_hours))} />
+            </Field>
+            <Field label="Booking times every">
+              <Select name="slot_minutes" defaultValue={String(b.slot_minutes)}>
+                {[10, 15, 20, 30, 45, 60].map((m) => (
+                  <option key={m} value={m}>
+                    {m} minutes
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Bookings need at least" hint="How long before the time a customer can still book on WhatsApp.">
+              <Select name="booking_notice_minutes" defaultValue={String(b.booking_notice_minutes)}>
+                {[
+                  [0, "No notice"],
+                  [30, "30 minutes"],
+                  [60, "1 hour"],
+                  [120, "2 hours"],
+                  [240, "4 hours"],
+                  [1440, "1 day"],
+                ].map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Customers can book up to (days ahead)">
+              <Input name="booking_days_ahead" inputMode="numeric" defaultValue={String(b.booking_days_ahead)} />
             </Field>
           </div>
         </Card>

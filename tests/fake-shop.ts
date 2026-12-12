@@ -2,9 +2,10 @@ import { handleInbound } from "@/lib/engine/handle";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { JsonRequest, LlmProvider, TextRequest } from "@/lib/ai/provider";
 import type { SpeechToText } from "@/lib/stt";
-import type { Conversation, CustomerMatch, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
+import type { BookingInfo, BusinessType, Conversation, CustomerMatch, ServiceInfo, LaybyInfo, OrderInfo, PendingAction, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import type { InboundContent, InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
+import { DEFAULT_HOURS, type WeekHours } from "@/lib/bookings/slots";
 
 /**
  * An in-memory shop for engine tests: products with stock, customers with balances,
@@ -68,7 +69,7 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string; businessType?: BusinessType; services?: ServiceInfo[]; bookable?: string[]; hours?: WeekHours } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -127,6 +128,12 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
     ["+" + DRIVER]: { id: "u3", name: "Thabo Driver", role: "driver" },
   };
 
+  const bookings: BookingInfo[] = [];
+  const services = opts.services ?? [];
+  const staffName = (id: string | null) => Object.values(staff).find((u) => u.id === id)?.name ?? null;
+  const overlaps = (b: BookingInfo, staffId: string | null, start: Date, end: Date) =>
+    (b.status === "pending" || b.status === "confirmed") && b.staffId === staffId && new Date(b.startsAt) < end && new Date(b.endsAt) > start;
+
   const words = (q: string) => q.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 1);
   const repo: Repo = {
     async requestStockAlert(_b, customerId, productId) {
@@ -162,7 +169,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
     async findAccount(id) {
       return id === "SHOP_NUMBER"
         ? {
-            business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed, checkoutFlowId: opts.checkoutFlowId ?? null },
+            business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed, checkoutFlowId: opts.checkoutFlowId ?? null, businessType: opts.businessType ?? "retail" },
             account: { phoneNumberId: id, tokenSecretId: null },
           }
         : null;
@@ -477,6 +484,63 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
       o.saleId = sale.id;
       return sale;
     },
+    async bookingSetup() {
+      return {
+        rules: { hours: opts.hours ?? DEFAULT_HOURS, slotMinutes: 30, minNoticeMinutes: 60, maxDaysAhead: 14, timezone: "Africa/Gaborone" },
+        services,
+        staff: (opts.bookable ?? []).map((id) => ({ id, name: staffName(id)!, hours: null })),
+      };
+    },
+    async busyTimes() {
+      return bookings.filter((b) => b.status === "pending" || b.status === "confirmed").map((b) => ({ staffId: b.staffId, start: new Date(b.startsAt), end: new Date(b.endsAt) }));
+    },
+    async createBooking(input) {
+      const svc = services.find((x) => x.id === input.serviceId)!;
+      const end = new Date(input.startsAt.getTime() + svc.minutes * 60000);
+      if (bookings.some((b) => overlaps(b, input.staffId, input.startsAt, end))) throw new Error("slot_taken");
+      const c = [...waCustomers.values()].find((x) => x.id === input.customerId);
+      const held = svc.deposit > 0 && input.source === "whatsapp";
+      const b: BookingInfo = {
+        id: `bk${bookings.length + 1}`,
+        bookingNo: `BK-${String(bookings.length + 1).padStart(5, "0")}`,
+        status: held ? "pending" : "confirmed",
+        serviceId: svc.id,
+        serviceName: svc.name,
+        staffId: input.staffId,
+        staffName: staffName(input.staffId),
+        startsAt: input.startsAt.toISOString(),
+        endsAt: end.toISOString(),
+        price: svc.price,
+        deposit: held ? svc.deposit : 0,
+        depositPaid: 0,
+        holdUntil: held ? new Date(clock.getTime() + 2 * 3600_000).toISOString() : null,
+        customerId: input.customerId,
+        customerName: c?.name ?? "Customer",
+        customerWaId: null,
+      };
+      bookings.push(b);
+      return structuredClone(b);
+    },
+    async customerBookings(customerId) {
+      return structuredClone(bookings.filter((b) => b.customerId === customerId && (b.status === "pending" || b.status === "confirmed")));
+    },
+    async bookingById(_b, id) {
+      const b = bookings.find((x) => x.id === id);
+      return b ? structuredClone(b) : null;
+    },
+    async rescheduleBooking(id, startsAt, staffId) {
+      const b = bookings.find((x) => x.id === id)!;
+      const sid = staffId ?? b.staffId;
+      const end = new Date(startsAt.getTime() + (new Date(b.endsAt).getTime() - new Date(b.startsAt).getTime()));
+      if (bookings.some((x) => x.id !== id && overlaps(x, sid, startsAt, end))) throw new Error("slot_taken");
+      Object.assign(b, { startsAt: startsAt.toISOString(), endsAt: end.toISOString(), staffId: sid, staffName: staffName(sid) });
+      return structuredClone(b);
+    },
+    async cancelBooking(id) {
+      const b = bookings.find((x) => x.id === id)!;
+      b.status = "cancelled";
+      return structuredClone(b);
+    },
     async createPaymentLink(input) {
       if (!opts.payments) return null;
       paymentLinks.push(input);
@@ -696,5 +760,5 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
 
   const sentTo = (waId: string) => sent.filter((x) => x.to === waId).map((x) => textOf(x.msg));
   const loc = (from: string, lat: number, lng: number, address?: string) => say(from, { kind: "location", lat, lng, address });
-  return { repo, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
+  return { repo, bookings, sent, files, say, tap, pick, loc, last, lastText, textOf, sentTo, conversations, customers, products, pending, sales, payments, stockIns, createdCustomers, quotes, orders, carts, approvals, cashUps, transfers, loyalty, shifts, stockCounts, receipts, expenses, optOuts, proofs, laybys, paymentLinks, inboundTexts, usage, stockAlerts, linkCodes, staffUserIds, advance };
 }

@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { parseDeliveryAreas } from "@/lib/delivery-areas";
+import { parseHoursText } from "@/lib/bookings/slots";
 import { parsePula } from "@/lib/money";
 import { toE164 } from "@/lib/phone";
 import { publishCheckoutFlow } from "@/lib/whatsapp/flows";
@@ -41,11 +42,27 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
   if (pointValue === null) return { error: "Loyalty: the value of a point must be an amount, like 0.10." };
   if (!Number.isInteger(minRedeem) || minRedeem < 1) return { error: "Loyalty: the minimum to redeem must be a whole number of points." };
 
+  const businessType = str(form, "business_type") || "retail";
+  if (!["retail", "services", "both"].includes(businessType)) return { error: "Choose what your business sells." };
+  const { hours, errors: hourErrors } = parseHoursText(str(form, "opening_hours"));
+  if (hourErrors.length) return { error: `Opening hours: ${hourErrors[0]}` };
+  const slotMinutes = Number(str(form, "slot_minutes") || "30");
+  const notice = Number(str(form, "booking_notice_minutes") || "60");
+  const daysAhead = Number(str(form, "booking_days_ahead") || "14");
+  if (![10, 15, 20, 30, 45, 60].includes(slotMinutes)) return { error: "Choose how often booking times start." };
+  if (!Number.isInteger(notice) || notice < 0 || notice > 10080) return { error: "Choose the booking notice." };
+  if (!Number.isInteger(daysAhead) || daysAhead < 1 || daysAhead > 90) return { error: "Customers can book between 1 and 90 days ahead." };
+
   const db = await userClient();
   const { error } = await db
     .from("businesses")
     .update({
       name,
+      business_type: businessType,
+      opening_hours: hours,
+      slot_minutes: slotMinutes,
+      booking_notice_minutes: notice,
+      booking_days_ahead: daysAhead,
       loyalty_enabled: form.get("loyalty_enabled") === "on",
       loyalty_points_per_10: perTen,
       loyalty_point_value: pointValue,
@@ -124,6 +141,26 @@ export async function updateStaff(form: FormData): Promise<void> {
     await db.from("business_users").update({ role: action }).eq("id", id).eq("business_id", session.current.businessId);
   }
   revalidatePath("/app/settings/staff");
+}
+
+/** Who takes bookings, and their hours when they differ from the opening hours. */
+export async function saveBookingStaff(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const session = await requireRole("owner");
+  const db = await userClient();
+  const { data: people } = await db.from("business_users").select("id, name").eq("business_id", session.current.businessId).eq("active", true).neq("role", "driver");
+  for (const p of people ?? []) {
+    const text = str(form, `hours_${p.id}`);
+    const { hours, errors } = text ? parseHoursText(text) : { hours: null, errors: [] };
+    if (errors.length) return { error: `${p.name}'s hours: ${errors[0]}` };
+    const { error } = await db
+      .from("business_users")
+      .update({ bookable: form.get(`bookable_${p.id}`) === "on", work_hours: hours })
+      .eq("id", p.id)
+      .eq("business_id", session.current.businessId);
+    if (error) return { error: error.message };
+  }
+  revalidatePath("/app/settings/staff");
+  return { success: "Saved. Customers can book the people ticked here." };
 }
 
 /**

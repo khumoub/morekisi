@@ -10,9 +10,9 @@ export default async function NewProductPage() {
   const categories = await loadCategories(current.businessId);
   return (
     <>
-      <PageHeader title="Add product" />
+      <PageHeader title={current.businessType === "services" ? "Add service" : current.businessType === "both" ? "Add product or service" : "Add product"} />
       <Card>
-        <ProductForm categories={categories} />
+        <ProductForm categories={categories} businessType={current.businessType} />
       </Card>
     </>
   );

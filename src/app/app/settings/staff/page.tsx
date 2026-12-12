@@ -2,8 +2,9 @@ import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { ActionForm } from "@/components/action-form";
 import { adminClient } from "@/lib/db/server";
-import { Badge, Card, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
-import { addStaff, makeLinkCode, updateStaff } from "../actions";
+import { Badge, Card, Field, Input, Notice, PageHeader, Select, Textarea } from "@/components/ui";
+import { addStaff, makeLinkCode, saveBookingStaff, updateStaff } from "../actions";
+import { formatHours, normaliseHours } from "@/lib/bookings/slots";
 
 export const metadata = { title: "Staff · Morekisi" };
 
@@ -20,7 +21,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
   const db = await userClient();
   const { data: people } = await db
     .from("business_users")
-    .select("id, name, phone, role, active, auth_user_id")
+    .select("id, name, phone, role, active, auth_user_id, bookable, work_hours")
     .eq("business_id", session.current.businessId)
     .order("active", { ascending: false })
     .order("name");
@@ -31,6 +32,8 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
     .eq("business_id", session.current.businessId)
     .not("wa_user_id", "is", null);
   const linked = new Set((ids ?? []).map((r) => r.id));
+  const takesBookings = session.current.businessType !== "retail";
+  const bookingPeople = (people ?? []).filter((p) => p.active && p.role !== "driver");
 
   return (
     <>
@@ -127,6 +130,32 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
               </tbody>
             </table>
           </div>
+          {takesBookings && (
+            <Card className="mt-6">
+              <h2 className="mb-1 font-semibold">Who takes bookings</h2>
+              <p className="mb-4 text-sm text-neutral-500">
+                Customers choose one of these people (or “anyone available”) when they book. Leave hours empty to use your opening hours (Shop settings).
+              </p>
+              <ActionForm action={saveBookingStaff} submitLabel="Save">
+                <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                  {bookingPeople.map((p) => (
+                    <div key={p.id} className="grid gap-2 py-3 sm:grid-cols-[180px_1fr] sm:items-start">
+                      <label className="flex items-center gap-2 text-sm font-medium">
+                        <input type="checkbox" name={`bookable_${p.id}`} defaultChecked={p.bookable} /> {p.name}
+                      </label>
+                      <Textarea
+                        name={`hours_${p.id}`}
+                        rows={2}
+                        placeholder="Same as opening hours"
+                        defaultValue={p.work_hours ? formatHours(normaliseHours(p.work_hours)) : ""}
+                        aria-label={`${p.name}'s hours`}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </ActionForm>
+            </Card>
+          )}
         </div>
 
         <Card>
