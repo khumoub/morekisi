@@ -19,7 +19,7 @@ export const OWNER = "26771000002"; // role owner
 export const CUSTOMER = "26772000002";
 export const DRIVER = "26771000003"; // role driver
 
-type Product = ProductMatch & { showInShop: boolean };
+type Product = ProductMatch & { showInShop: boolean; tradePrice?: number };
 
 /** Scripted AI: maps the exact message text to an interpretation. */
 export class FakeAI implements LlmProvider {
@@ -121,7 +121,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const laybys: (LaybyInfo & { lines: { productId: string; qty: number; unitPrice: number }[] })[] = [];
 
   const products: Product[] = [
-    { id: "p1", name: "Cement 42.5N 50kg", unit: "bag", price: 9500, onHand: 54, available: 54, reorderLevel: 50, trackStock: true, showInShop: true },
+    { id: "p1", name: "Cement 42.5N 50kg", unit: "bag", price: 9500, tradePrice: 8800, onHand: 54, available: 54, reorderLevel: 50, trackStock: true, showInShop: true },
     { id: "p2", name: "Cement 32.5N 50kg", unit: "bag", price: 8900, onHand: 100, available: 100, reorderLevel: 20, trackStock: true, showInShop: true },
     { id: "p3", name: "Rebar Y12 6m", unit: "each", price: 12000, onHand: 25, available: 20, reorderLevel: 10, trackStock: true, showInShop: true },
     { id: "p4", name: "Delivery", unit: "trip", price: 0, onHand: 0, available: 0, reorderLevel: 0, trackStock: false, showInShop: false },
@@ -129,7 +129,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
   const customers = [
     { id: "c1", name: "Kabelo Molefe", balance: 65000, creditLimit: 500000 },
     { id: "c2", name: "Tlotlo Ntsima", balance: 0, creditLimit: 0 },
-  ];
+    { id: "c3", name: "Bontle Builders", balance: 0, creditLimit: 0, trade: true },
+  ] as { id: string; name: string; balance: number; creditLimit: number; trade?: boolean }[];
   const staff: Record<string, { id: string; name: string; role: Role }> = {
     ["+" + STAFF]: { id: "u1", name: "Kago Sello", role: "staff" },
     ["+" + OWNER]: { id: "u2", name: "Neo Molefe", role: "owner" },
@@ -287,6 +288,10 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
         .filter((c) => ws.every((w) => c.name.toLowerCase().includes(w)))
         .map((c) => ({ id: c.id, name: c.name, phone: null, score: c.name.toLowerCase() === q.toLowerCase() ? 1 : 0.7 }));
     },
+    async tradePrices(customerId, productIds) {
+      if (!customers.find((c) => c.id === customerId)?.trade) return {};
+      return Object.fromEntries(products.filter((p) => productIds.includes(p.id) && p.tradePrice != null).map((p) => [p.id, p.tradePrice!]));
+    },
     async createCustomer(_b, name) {
       createdCustomers.push(name);
       const c = { id: `c${customers.length + 1}`, name, balance: 0, creditLimit: 0 };
@@ -317,7 +322,8 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
         const p = products.find((x) => x.id === it.productId)!;
         p.onHand -= it.qty;
         p.available -= it.qty;
-        total += Math.round(it.qty * (it.unitPrice ?? p.price));
+        const buyer = customers.find((c) => c.id === input.customerId);
+        total += Math.round(it.qty * (it.unitPrice ?? (buyer?.trade && p.tradePrice != null ? p.tradePrice : p.price)));
       }
       const buyer = customers.find((c) => c.id === input.customerId);
       if (input.method === "credit" && buyer) buyer.balance += total;

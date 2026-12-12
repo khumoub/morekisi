@@ -1,10 +1,10 @@
 "use server";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
-import { getSession, requireRole } from "@/lib/auth/session";
+import { getSession, hasRole, requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
-import { counterSaleProblem, type CounterSaleInput } from "@/lib/counter";
+import { counterSaleProblem, discountLimitProblem, normalPrice, type CounterSaleInput } from "@/lib/counter";
 import { inServiceWindow } from "@/lib/engine/alerts";
 import { formatMoney } from "@/lib/money";
 import { renderInvoicePdf, type InvoiceData } from "@/lib/pdf/invoice";
@@ -41,14 +41,14 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
 
   // The products must be this shop's (checked as the signed-in user, through RLS).
   const ids = input.items.map((i) => i.productId);
-  const { data: products } = await db.from("products").select("id, active").eq("business_id", biz).in("id", ids);
+  const { data: products } = await db.from("products").select("id, name, active, sell_price, trade_price").eq("business_id", biz).in("id", ids);
   if ((products ?? []).length !== ids.length) return { error: "Some products were not found. Reload the page and try again." };
   if (products!.some((p) => !p.active)) return { error: "A product in the sale has been switched off." };
 
   // Customer: an existing one, a new one typed at the counter, or none (walk-in).
-  let customer: { id: string; name: string; wa_id: string | null } | null = null;
+  let customer: { id: string; name: string; wa_id: string | null; trade?: boolean } | null = null;
   if (input.customerId) {
-    const { data } = await db.from("customers").select("id, name, wa_id").eq("business_id", biz).eq("id", input.customerId).maybeSingle();
+    const { data } = await db.from("customers").select("id, name, wa_id, trade").eq("business_id", biz).eq("id", input.customerId).maybeSingle();
     if (!data) return { error: "That customer was not found." };
     customer = data;
   } else if (input.newCustomer?.name.trim()) {
@@ -57,7 +57,7 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
     const phone = rawPhone ? toE164(rawPhone, current.country) : null;
     if (rawPhone && !phone) return { error: `"${rawPhone}" is not a phone number. Use e.g. ${current.country.examplePhone}.` };
     if (phone) {
-      const { data: existing } = await db.from("customers").select("id, name, wa_id").eq("business_id", biz).eq("wa_id", toWaId(phone)).maybeSingle();
+      const { data: existing } = await db.from("customers").select("id, name, wa_id, trade").eq("business_id", biz).eq("wa_id", toWaId(phone)).maybeSingle();
       customer = existing;
     }
     if (!customer) {
@@ -71,13 +71,22 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
     }
   }
 
+  // Prices changed at the till: staff may only go as far below the normal price as the shop allows.
+  if (input.items.some((i) => i.unitPrice != null) && !hasRole(current.role, "manager")) {
+    const { data: shop } = await db.from("businesses").select("max_discount_bp").eq("id", biz).single();
+    const trade = !!customer?.trade;
+    const normal = new Map(products!.map((p) => [p.id, { name: p.name, price: normalPrice({ price: Number(p.sell_price), tradePrice: p.trade_price == null ? null : Number(p.trade_price) }, trade) }]));
+    const tooMuch = discountLimitProblem(input.items, normal, Number(shop?.max_discount_bp ?? 0), (m) => formatMoney(m, cur));
+    if (tooMuch) return { error: tooMuch };
+  }
+
   const { data, error } = await admin
     .rpc("create_sale_once", {
       p_business: biz,
       p_user: current.userId,
       p_customer: customer?.id ?? null,
       p_method: input.method,
-      p_items: input.items.map((i) => ({ product_id: i.productId, qty: i.qty })),
+      p_items: input.items.map((i) => (i.unitPrice == null ? { product_id: i.productId, qty: i.qty } : { product_id: i.productId, qty: i.qty, unit_price: i.unitPrice })),
       p_client_ref: input.clientRef,
       p_sold_at: input.soldAt ?? null,
     })

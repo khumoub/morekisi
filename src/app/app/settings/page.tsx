@@ -226,6 +226,9 @@ export default async function SettingsPage() {
                 defaultValue={(Number(b.credit_approval_limit) / 100).toFixed(2)}
               />
             </Field>
+            <Field label="Staff can give discounts up to (%)" hint="Bigger discounts at the counter need an owner or manager; on WhatsApp they need your approval.">
+              <Input name="max_discount" inputMode="decimal" defaultValue={String(Number(b.max_discount_bp) / 100)} className="max-w-[8rem]" />
+            </Field>
             <Field label="Evening summary time" hint="When we send you the day's sales on WhatsApp.">
               <Input name="daily_report_time" type="time" defaultValue={String(b.daily_report_time).slice(0, 5)} />
             </Field>

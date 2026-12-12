@@ -16,6 +16,8 @@ export interface PeriodReport {
   sales: { count: number; revenue: number; vat: number; grossProfit: number; credit: number };
   /** Credit notes in the period: how many and how much was given back (positive). */
   returns: { count: number; total: number };
+  /** Money taken off normal prices (trade prices count as normal), net of returns. */
+  discounts: { lines: number; amount: number };
   paymentsReceived: number;
   byDay: { date: string; revenue: number; count: number }[];
   byMethod: { method: string; revenue: number; count: number }[];
@@ -28,7 +30,7 @@ export interface PeriodReport {
 
 export async function periodReport(businessId: string, from: Date, to: Date, timeZone: string): Promise<PeriodReport> {
   const db = adminClient();
-  const [sales, payments, top, cashUps, expenses] = await Promise.all([
+  const [sales, payments, top, cashUps, expenses, discounts] = await Promise.all([
     db
       .from("sales")
       .select("created_at, total, vat_amount, subtotal_excl, cost_total, payment_method, kind, business_users!sales_created_by_fkey(name)")
@@ -53,6 +55,7 @@ export async function periodReport(businessId: string, from: Date, to: Date, tim
       .is("voided_at", null)
       .gte("spent_on", localDate(from, timeZone))
       .lt("spent_on", localDate(to, timeZone)),
+    db.rpc("discounts_given", { p_business: businessId, p_from: from.toISOString(), p_to: to.toISOString() }).single(),
   ]);
   if (sales.error) throw new Error(sales.error.message);
 
@@ -91,6 +94,7 @@ export async function periodReport(businessId: string, from: Date, to: Date, tim
       credit: rows.filter((r) => r.method === "credit").reduce((t, r) => t + r.total, 0),
     },
     returns: { count: rows.filter((r) => !r.isSale).length, total: -rows.filter((r) => !r.isSale).reduce((t, r) => t + r.total, 0) },
+    discounts: { lines: Number((discounts.data as { lines: number } | null)?.lines ?? 0), amount: Number((discounts.data as { amount: number } | null)?.amount ?? 0) },
     paymentsReceived: (payments.data ?? []).reduce((t, p) => t + Number(p.amount), 0),
     byDay: [...new Set(days)].map((date) => ({ date, revenue: byDayMap.get(date)?.revenue ?? 0, count: byDayMap.get(date)?.count ?? 0 })),
     byMethod: [...group((r) => r.method).entries()].map(([method, g]) => ({ method, ...g })).sort((a, b) => b.revenue - a.revenue),
@@ -186,6 +190,7 @@ export async function dailySummaryText(businessId: string, shopName: string, now
     `Gross profit: *${formatMoney(r.sales.grossProfit, cur)}*`,
     ...(r.expenses.total ? [`Expenses: ${formatMoney(r.expenses.total, cur)}`] : []),
     ...(r.returns.count ? [`Returns: ${formatMoney(r.returns.total, cur)} (${r.returns.count} credit note${r.returns.count === 1 ? "" : "s"})`] : []),
+    ...(r.discounts.amount > 0 ? [`Discounts given: ${formatMoney(r.discounts.amount, cur)}`] : []),
     ...(r.sales.credit ? [`On credit: ${formatMoney(r.sales.credit, cur)}`] : []),
     ...(r.paymentsReceived ? [`Payments received: ${formatMoney(r.paymentsReceived, cur)}`] : []),
     `Cash-up: ${!cash ? "not done yet" : cash.difference === 0 ? "✅ balanced" : cash.difference < 0 ? `⚠️ ${formatMoney(-cash.difference, cur)} short` : `⬆️ ${formatMoney(cash.difference, cur)} over`}`,

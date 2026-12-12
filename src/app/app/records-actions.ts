@@ -90,6 +90,7 @@ export async function saveCustomer(_prev: ActionResult, form: FormData): Promise
     if (limit === null) return { error: "Credit limit must be an amount, e.g. 5000." };
     fields.credit_limit = limit;
   }
+  if (hasRole(session.current.role, "manager") && form.has("trade_set")) fields.trade = form.get("trade") === "on";
 
   const db = await userClient();
   const { data, error } = id

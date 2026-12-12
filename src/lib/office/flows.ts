@@ -481,6 +481,14 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
     }
   }
 
+  // Trade customers pay trade prices (the database prices the sale the same way), so the
+  // summary and the discount check below start from the price this customer normally pays.
+  if ((draft.kind === "sale" || draft.kind === "quote") && draft.customer?.id) {
+    const ids = draft.lines.map((l) => l.product!.id);
+    const trade = await repo.tradePrices(draft.customer.id, ids);
+    for (const l of draft.lines) if (trade[l.product!.id] !== undefined) l.product = { ...l.product!, price: trade[l.product!.id] };
+  }
+
   // 3. Rules: staff need an owner/manager's approval for big discounts and large credit sales
   if (draft.kind === "sale" || draft.kind === "quote") {
     const settings = await repo.shopSettings(business.id);

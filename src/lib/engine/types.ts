@@ -389,6 +389,8 @@ export interface Repo {
 
   // Customers
   matchCustomers(businessId: string, query: string): Promise<CustomerMatch[]>;
+  /** Trade prices for a trade customer (product id → price); empty for other customers. */
+  tradePrices(customerId: string, productIds: string[]): Promise<Record<string, number>>;
   createCustomer(businessId: string, name: string): Promise<Customer>;
   customerBalance(customerId: string): Promise<{ balance: number; creditLimit: number }>;
   topDebtors(businessId: string, limit: number): Promise<{ name: string; balance: number; oldestUnpaid: string | null }[]>;

@@ -8,6 +8,8 @@ export interface ProductRow {
   name: string;
   unit: string;
   sell_price: number;
+  /** For trade customers; null = they pay the selling price. */
+  trade_price: number | null;
   reorder_level: number;
   active: boolean;
   show_in_shop: boolean;
@@ -28,7 +30,7 @@ export interface ProductRow {
 }
 
 const COLUMNS =
-  "id, sku, barcode, name, unit, sell_price, reorder_level, active, show_in_shop, track_stock, kind, duration_minutes, deposit, description, aliases, category_id";
+  "id, sku, barcode, name, unit, sell_price, trade_price, reorder_level, active, show_in_shop, track_stock, kind, duration_minutes, deposit, description, aliases, category_id";
 
 /** Products with stock levels, category names and (for managers) cost prices. */
 export async function loadProducts(businessId: string, withCosts: boolean, ids?: string[]): Promise<ProductRow[]> {
@@ -54,6 +56,7 @@ export async function loadProducts(businessId: string, withCosts: boolean, ids?:
     return {
       ...p,
       sell_price: Number(p.sell_price),
+      trade_price: p.trade_price === null ? null : Number(p.trade_price),
       reorder_level: Number(p.reorder_level),
       category: p.category_id ? (catBy.get(p.category_id) ?? null) : null,
       on_hand: Number(s?.on_hand ?? 0),

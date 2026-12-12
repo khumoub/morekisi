@@ -50,6 +50,9 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
   const creditLimit = parseMoney(str(form, "credit_approval_limit") || "0", cur);
   if (creditLimit === null) return { error: "Credit approval limit must be an amount." };
 
+  const maxDiscount = Number(str(form, "max_discount").replace("%", "") || "10");
+  if (!Number.isFinite(maxDiscount) || maxDiscount < 0 || maxDiscount > 100) return { error: "The staff discount limit must be between 0 and 100%." };
+
   const time = str(form, "daily_report_time") || "18:00";
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { error: "Evening summary time must look like 18:00." };
 
@@ -99,6 +102,7 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
       require_order_approval: form.get("require_order_approval") === "on",
       public_shop_enabled: form.get("public_shop_enabled") === "on",
       credit_approval_limit: creditLimit,
+      max_discount_bp: Math.round(maxDiscount * 100),
       daily_report_time: time,
       delivery_areas: areas,
     })

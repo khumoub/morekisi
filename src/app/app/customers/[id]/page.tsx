@@ -18,7 +18,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
 
   const { data: c } = await db
     .from("customers")
-    .select("id, name, phone, company, credit_limit, tags, notes, source, created_at, last_seen_at")
+    .select("id, name, phone, company, credit_limit, trade, tags, notes, source, created_at, last_seen_at")
     .eq("id", id)
     .eq("business_id", current.businessId)
     .maybeSingle();

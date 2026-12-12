@@ -9,6 +9,7 @@ export interface CustomerFormValues {
   company: string | null;
   credit_limit: number;
   tags: string[];
+  trade?: boolean;
   notes: string | null;
 }
 
@@ -31,6 +32,16 @@ export function CustomerForm({ customer, canSetLimit, symbol = "P", phoneExample
           <Field label={`Credit limit (${cur.symbol})`} hint="0 = no limit set. Staff are warned when a sale goes over it.">
             <Input name="credit_limit" inputMode="decimal" defaultValue={customer ? (customer.credit_limit / 100).toFixed(2) : "0"} />
           </Field>
+        )}
+        {canSetLimit && (
+          <label className="flex items-start gap-2 self-end pb-2 text-sm">
+            <input type="hidden" name="trade_set" value="1" />
+            <input type="checkbox" name="trade" defaultChecked={customer?.trade ?? false} className="mt-0.5 h-4 w-4 accent-emerald-700" />
+            <span>
+              Trade customer
+              <span className="block text-xs text-neutral-500">Pays trade prices on products that have one.</span>
+            </span>
+          </label>
         )}
         <Field label="Tags" hint="Comma-separated, e.g. builder, contractor, VIP">
           <Input name="tags" defaultValue={customer?.tags.join(", ")} />

@@ -614,6 +614,16 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       return (data as { id: string; name: string; phone: string | null; score: number }[]).map((c) => ({ ...c, score: Number(c.score) }));
     },
 
+    async tradePrices(customerId, productIds) {
+      if (!productIds.length) return {};
+      const { data: c, error } = await db.from("customers").select("trade").eq("id", customerId).maybeSingle();
+      if (error) fail("tradePrices", error);
+      if (!c?.trade) return {};
+      const { data, error: pErr } = await db.from("products").select("id, trade_price").in("id", productIds).not("trade_price", "is", null);
+      if (pErr) fail("tradePrices", pErr);
+      return Object.fromEntries((data ?? []).map((p) => [p.id, Number(p.trade_price)]));
+    },
+
     async createCustomer(businessId, name) {
       const { data, error } = await db
         .from("customers")

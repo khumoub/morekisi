@@ -16,7 +16,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   const db = await userClient();
 
   const [{ data: customers, error }, { data: balances }] = await Promise.all([
-    db.from("customers").select("id, name, phone, company, tags, source, last_seen_at, credit_limit").eq("business_id", current.businessId).order("name"),
+    db.from("customers").select("id, name, phone, company, tags, source, last_seen_at, credit_limit, trade").eq("business_id", current.businessId).order("name"),
     db.from("customer_balances").select("customer_id, balance, oldest_unpaid").eq("business_id", current.businessId),
   ]);
   if (error) throw new Error(error.message);
@@ -91,7 +91,12 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
                         {c.name}
                       </Link>
                       {c.company && <span className="block text-xs text-neutral-500">{c.company}</span>}
-                      {c.tags.length > 0 && <span className="mt-1 flex gap-1">{(c.tags as string[]).map((t) => <Badge key={t}>{t}</Badge>)}</span>}
+                      {(c.trade || c.tags.length > 0) && (
+                        <span className="mt-1 flex gap-1">
+                          {c.trade && <Badge tone="green">trade</Badge>}
+                          {(c.tags as string[]).map((t) => <Badge key={t}>{t}</Badge>)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 tabular-nums text-neutral-500">{c.phone ?? "—"}</td>
                     <td className="px-4 py-3 text-right tabular-nums">

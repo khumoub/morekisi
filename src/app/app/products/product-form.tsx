@@ -71,6 +71,9 @@ export function ProductForm({
         <Field label={`Cost price (${cur.symbol})`} hint="Excluding VAT. Only owners and managers can see this.">
           <Input name="cost_price" inputMode="decimal" defaultValue={pula(product?.cost_price)} placeholder="78.00" />
         </Field>
+        <Field label={`Trade price (${cur.symbol})`} hint="Optional. What customers marked as trade customers pay.">
+          <Input name="trade_price" inputMode="decimal" defaultValue={product?.trade_price == null ? "" : pula(product.trade_price)} placeholder="85.00" />
+        </Field>
         <Field label="Unit" hint="bag, each, m, kg, sheet, litre…">
           <Input name="unit" defaultValue={product?.unit ?? "each"} />
         </Field>

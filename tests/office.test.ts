@@ -112,6 +112,23 @@ describe("recording a sale on WhatsApp", () => {
     expect(shop.lastText()).toContain("Sale — Kabelo Molefe");
   });
 
+  it("gives trade customers trade prices, and measures discounts from them", async () => {
+    const ai = new FakeAI({
+      "sold 10 cement 42.5 to bontle builders": { intent: "record_sale", items: [{ product: "Cement 42.5N 50kg", qty: 10, unit_price: null }, { product: "Rebar Y12 6m", qty: 1, unit_price: null }], customer: "bontle builders" },
+      "sold 10 cement 42.5 to bontle builders at 78": { intent: "record_sale", items: [{ product: "Cement 42.5N 50kg", qty: 10, unit_price: 78 }], customer: "bontle builders" },
+    });
+    const shop = fakeShop({ ai });
+    await shop.say(STAFF, "sold 10 cement 42.5 to bontle builders");
+    expect(shop.lastText()).toContain("10 × Cement 42.5N 50kg @ P88.00 = P880.00");
+    expect(shop.lastText()).toContain("1 × Rebar Y12 6m @ P120.00"); // no trade price: the normal price
+    await shop.tap(STAFF, "pa:yes");
+    expect(shop.sales[0].customerId).toBe("c3");
+
+    // P78 is 11% below the trade price of P88 (but 18% below the shelf price): approval is measured from P88
+    await shop.say(STAFF, "sold 10 cement 42.5 to bontle builders at 78");
+    expect(shop.lastText()).toContain("P78.00 for Cement 42.5N 50kg is more than 10% below P88.00");
+  });
+
   it("adds a new customer on confirm", async () => {
     const ai = new FakeAI({ "sold 1 rebar to mpho": { intent: "record_sale", items: [{ product: "rebar", qty: 1, unit_price: null }], customer: "mpho" } });
     const shop = fakeShop({ ai });
@@ -120,7 +137,7 @@ describe("recording a sale on WhatsApp", () => {
     expect(shop.lastText()).toContain('Payment: Cash _(say "credit"');
     await shop.tap(STAFF, "pa:yes");
     expect(shop.createdCustomers).toEqual(["Mpho"]);
-    expect(shop.sales[0].customerId).toBe("c3");
+    expect(shop.sales[0].customerId).toBe("c4");
   });
 
   it("tells the person when a product doesn't exist", async () => {

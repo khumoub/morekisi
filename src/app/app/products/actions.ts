@@ -66,6 +66,7 @@ const productSchema = (cur: Currency) =>
     unit: text(20).transform((v) => v.toLowerCase() || "each"),
     sell_price: money(cur),
     cost_price: money(cur),
+    trade_price: money(cur),
     reorder_level: qty,
     opening_stock: qty,
     description: text(500),
@@ -137,6 +138,7 @@ export async function saveProduct(
     category_id: categoryId,
     unit: p.unit,
     sell_price: p.sell_price,
+    trade_price: p.trade_price,
     reorder_level: p.reorder_level ?? 0,
     description: p.description || null,
     aliases: p.aliases

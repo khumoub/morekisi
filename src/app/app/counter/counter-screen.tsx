@@ -5,6 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import {
   addToCart,
   cartCount,
+  cartDiscount,
+  discountBp,
+  discountCart,
+  overLimit,
+  repriceCart,
+  setPrice,
   cartTotal,
   changeDue,
   counterMethods,
@@ -26,6 +32,7 @@ interface Customer {
   id: string;
   name: string;
   phone: string | null;
+  trade?: boolean;
 }
 
 const ICON: Partial<Record<CounterMethod, string>> = { cash: "💵 ", card: "💳 ", eft: "🏦 ", credit: "📒 ", orange_money: "🟠 " };
@@ -71,6 +78,7 @@ export function CounterScreen({
   country,
   businessId,
   generatedAt,
+  maxDiscountBp = null,
 }: {
   products: CounterProduct[];
   customers: Customer[];
@@ -79,6 +87,8 @@ export function CounterScreen({
   businessId: string;
   /** When the prices and stock on this page were loaded (shown when it's opened offline). */
   generatedAt: string;
+  /** How far below the normal price staff may go (basis points); null for owners and managers. */
+  maxDiscountBp?: number | null;
 }) {
   const cur = country.currency;
   const [products, setProducts] = useState(initialProducts);
@@ -94,12 +104,17 @@ export function CounterScreen({
   const [newCustomer, setNewCustomer] = useState<{ name: string; phone: string } | null>(null);
   const [sendInvoice, setSendInvoice] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [priceEdit, setPriceEdit] = useState<{ productId: string; text: string } | null>(null);
+  const [percentOff, setPercentOff] = useState("");
   const [done, setDone] = useState<(CounterSaleResult & { change: number | null; method: CounterMethod; queued?: boolean; total: number }) | null>(null);
   const [pending, start] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
   const { online, queue, sending, sent, setSent, queueSale, updateQueue, sync } = useOfflineQueue(businessId);
 
   const total = cartTotal(cart);
+  const trade = !!customer?.trade;
+  const discount = cartDiscount(cart);
+  const tooMuchOff = maxDiscountBp === null ? [] : overLimit(cart, maxDiscountBp);
   const short = useMemo(() => new Set(shortages(cart, products).map((l) => l.productId)), [cart, products]);
   const results = useMemo(() => (query.trim().length >= 2 ? searchProducts(products, query) : []), [products, query]);
   const tenderedThebe = tendered.trim() ? parseMoney(tendered, cur) : null;
@@ -112,14 +127,14 @@ export function CounterScreen({
 
   const add = useCallback(
     (p: CounterProduct, how: "scan" | "tap") => {
-      setCart((c) => addToCart(c, p));
+      setCart((c) => addToCart(c, p, 1, trade));
       setQuery("");
       setUnknownCode(null);
       setFlash(`Added ${p.name}`);
       if (how === "scan") beep(true);
       refocus();
     },
-    [refocus],
+    [refocus, trade],
   );
 
   /** A whole code arrived (scanner Enter, camera, or typed + Enter). */
@@ -215,11 +230,24 @@ export function CounterScreen({
       .slice(0, 6);
   }, [customers, customerQuery]);
 
+  /** A trade customer pays trade prices: the cart follows the customer chosen. */
+  function chooseCustomer(c: Customer | null) {
+    setCustomer(c);
+    setCart((cart) => repriceCart(cart, products, !!c?.trade));
+  }
+
+  function savePrice() {
+    if (!priceEdit) return;
+    const p = parseMoney(priceEdit.text, cur);
+    if (p !== null && p >= 0) setCart((c) => setPrice(c, priceEdit.productId, p));
+    setPriceEdit(null);
+  }
+
   function complete() {
     setError(null);
     const offline = !navigator.onLine;
     const input = {
-      items: cart.map((l) => ({ productId: l.productId, qty: l.qty })),
+      items: cart.map((l) => (l.price === l.listPrice ? { productId: l.productId, qty: l.qty } : { productId: l.productId, qty: l.qty, unitPrice: l.price })),
       method,
       customerId: customer?.id ?? null,
       newCustomer: !customer && newCustomer?.name.trim() ? newCustomer : null,
@@ -257,6 +285,8 @@ export function CounterScreen({
     setMethod("cash");
     setTendered("");
     setCustomer(null);
+    setPriceEdit(null);
+    setPercentOff("");
     setCustomerQuery("");
     setNewCustomer(null);
     setSendInvoice(true);
@@ -434,10 +464,42 @@ export function CounterScreen({
             <div key={l.productId} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
               <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
                 <p className="font-medium">{l.name}</p>
-                <p className="text-xs text-neutral-500">
-                  {formatMoney(l.price, cur)} / {l.unit}
-                  {short.has(l.productId) && <span className="ml-2 text-amber-700 dark:text-amber-400">more than in stock</span>}
-                </p>
+                {priceEdit?.productId === l.productId ? (
+                  <form
+                    className="mt-1 flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      savePrice();
+                    }}
+                  >
+                    <div className="w-28">
+                    <Input
+                      aria-label={`Price of one ${l.name}`}
+                      inputMode="decimal"
+                      value={priceEdit.text}
+                      onChange={(e) => setPriceEdit({ productId: l.productId, text: e.target.value })}
+                      onBlur={savePrice}
+                      autoFocus
+                    />
+                    </div>
+                    <span className="text-xs text-neutral-500">/ {l.unit}</span>
+                  </form>
+                ) : (
+                  <p className="text-xs text-neutral-500">
+                    <button type="button" className="underline decoration-dotted" title="Change the price" onClick={() => setPriceEdit({ productId: l.productId, text: (l.price / 100).toFixed(2) })}>
+                      {formatMoney(l.price, cur)}
+                    </button>{" "}
+                    / {l.unit}
+                    {l.price !== l.listPrice && (
+                      <>
+                        <span className="ml-2 line-through">{formatMoney(l.listPrice, cur)}</span>
+                        {l.price < l.listPrice && <span className="ml-1 text-emerald-700 dark:text-emerald-400">−{(discountBp(l.listPrice, l.price) / 100).toFixed(discountBp(l.listPrice, l.price) % 100 ? 1 : 0)}%</span>}
+                      </>
+                    )}
+                    {trade && l.price === l.listPrice && products.find((p) => p.id === l.productId)?.tradePrice != null && <span className="ml-2 text-emerald-700 dark:text-emerald-400">trade price</span>}
+                    {short.has(l.productId) && <span className="ml-2 text-amber-700 dark:text-amber-400">more than in stock</span>}
+                  </p>
+                )}
               </div>
               <div className="flex items-center gap-1">
                 <button type="button" aria-label={`One less ${l.name}`} onClick={() => setCart((c) => setQty(c, l.productId, l.qty - 1))} className="h-10 w-10 rounded-lg border border-neutral-300 text-lg dark:border-neutral-700">
@@ -466,6 +528,34 @@ export function CounterScreen({
       {/* checkout */}
       {checkout && cart.length > 0 && (
         <div className="mt-6 space-y-5 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+          <div>
+            <label className="mb-2 block text-sm font-medium" htmlFor="percent-off">
+              Discount on the whole sale
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-20">
+                <Input id="percent-off" inputMode="decimal" value={percentOff} onChange={(e) => setPercentOff(e.target.value)} placeholder="0" />
+              </div>
+              <span className="text-sm">% off</span>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const n = Number(percentOff.trim() || "0");
+                  if (Number.isFinite(n) && n >= 0 && n <= 100) setCart((c) => discountCart(c, n));
+                }}
+              >
+                Apply
+              </Button>
+              {maxDiscountBp !== null && <span className="text-xs text-neutral-500">Up to {maxDiscountBp / 100}% without a manager. Tap a price to change one line.</span>}
+            </div>
+            {discount > 0 && <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">{formatMoney(discount, cur)} off the normal prices.</p>}
+            {tooMuchOff.length > 0 && (
+              <Notice tone="error">
+                {tooMuchOff.map((l) => l.name).join(", ")} {tooMuchOff.length === 1 ? "is" : "are"} more than {maxDiscountBp! / 100}% off. An owner or manager has to make this sale, or lower the discount.
+              </Notice>
+            )}
+          </div>
+
           <div>
             <p className="mb-2 text-sm font-medium">How did they pay?</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -513,9 +603,10 @@ export function CounterScreen({
               <div className="flex items-center justify-between rounded-lg bg-neutral-100 px-3 py-2 dark:bg-neutral-800">
                 <span>
                   {customer.name}
+                  {customer.trade && <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">trade prices</span>}
                   {customer.phone && <span className="ml-2 text-xs text-neutral-500">{customer.phone}</span>}
                 </span>
-                <button type="button" className="text-sm underline" onClick={() => setCustomer(null)}>
+                <button type="button" className="text-sm underline" onClick={() => chooseCustomer(null)}>
                   Change
                 </button>
               </div>
@@ -534,7 +625,7 @@ export function CounterScreen({
                   <ul className="mt-1 divide-y divide-neutral-200 rounded-lg border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
                     {customerResults.map((c) => (
                       <li key={c.id}>
-                        <button type="button" className="w-full px-3 py-2 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800" onClick={() => (setCustomer(c), setCustomerQuery(""))}>
+                        <button type="button" className="w-full px-3 py-2 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800" onClick={() => (chooseCustomer(c), setCustomerQuery(""))}>
                           {c.name} <span className="text-xs text-neutral-500">{c.phone ?? ""}</span>
                         </button>
                       </li>
@@ -578,7 +669,7 @@ export function CounterScreen({
                 <Button variant="secondary" className="py-3" onClick={() => setCheckout(false)} disabled={pending}>
                   Back
                 </Button>
-                <Button className="px-6 py-3 text-base" onClick={complete} disabled={pending || (method === "credit" && !customer && !newCustomer?.name.trim())}>
+                <Button className="px-6 py-3 text-base" onClick={complete} disabled={pending || tooMuchOff.length > 0 || (method === "credit" && !customer && !newCustomer?.name.trim())}>
                   {pending ? "Saving…" : "Complete sale"}
                 </Button>
               </>
