@@ -6,12 +6,15 @@ import { formatDeliveryAreas, type DeliveryArea } from "@/lib/delivery-areas";
 import { ActionForm } from "@/components/action-form";
 import { Card, Checkbox, Field, Input, PageHeader, Select, Textarea } from "@/components/ui";
 import { formatHours, normaliseHours } from "@/lib/bookings/slots";
-import { saveSettings } from "./actions";
+import { changeCountry, saveSettings } from "./actions";
+import { COUNTRIES, COUNTRY_CODES, walletList, walletNames } from "@/lib/countries";
+import { formatMoney } from "@/lib/money";
 
 export const metadata = { title: "Shop settings · Morekisi" };
 
 export default async function SettingsPage() {
   const { current } = await requireRole("owner");
+  const cur = current.currency;
   const db = await userClient();
   const { data: b, error } = await db.from("businesses").select("*").eq("id", current.businessId).single();
   if (error) throw new Error(error.message);
@@ -38,7 +41,7 @@ export default async function SettingsPage() {
               <Input name="trading_name" defaultValue={b.trading_name ?? ""} />
             </Field>
             <Field label="Address">
-              <Input name="address" defaultValue={b.address ?? ""} placeholder="Plot 123, Broadhurst, Gaborone" />
+              <Input name="address" defaultValue={b.address ?? ""} placeholder={current.country.code === "BW" ? "Plot 123, Broadhurst, Gaborone" : "Street, area, town"} />
             </Field>
             <Field label="Phone">
               <Input name="phone" defaultValue={b.phone ?? ""} />
@@ -52,24 +55,29 @@ export default async function SettingsPage() {
         <Card>
           <h2 className="mb-4 font-semibold">VAT and invoices</h2>
           <div className="space-y-4">
-            <Checkbox name="vat_registered" label="VAT registered (14%)" defaultChecked={b.vat_registered} />
-            <Field label="VAT number">
-              <Input name="vat_number" defaultValue={b.vat_number ?? ""} placeholder="P01234567890" className="max-w-xs" />
-            </Field>
+            <Checkbox name="vat_registered" label={`VAT registered (${Number(b.vat_rate_bp) / 100}%)`} defaultChecked={b.vat_registered} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={`VAT number (${current.country.taxAuthority})`}>
+                <Input name="vat_number" defaultValue={b.vat_number ?? ""} placeholder={current.country.code === "BW" ? "P01234567890" : ""} className="max-w-xs" />
+              </Field>
+              <Field label="VAT rate (%)" hint={`The standard rate in ${current.country.name} is ${current.country.vatBp / 100}%. Change it only if the law changes.`}>
+                <Input name="vat_rate" inputMode="decimal" defaultValue={String(Number(b.vat_rate_bp) / 100)} className="max-w-[8rem]" />
+              </Field>
+            </div>
             <Checkbox name="prices_include_vat" label="My prices include VAT" defaultChecked={b.prices_include_vat} />
             <Field label="Invoice footer" hint="Bank and mobile money details for customers paying later.">
               <Textarea
                 name="invoice_footer"
                 rows={3}
                 defaultValue={b.invoice_footer ?? ""}
-                placeholder={"FNB Botswana · Acc 62000000000 · Branch 280267\nOrange Money: 71 234 567"}
+                placeholder={`Bank name · Acc 62000000000 · Branch 280267\n${walletNames(current.country)[0]}: ${current.country.examplePhone}`}
               />
             </Field>
             <Field
               label="How customers pay you"
-              hint="Your Orange Money / MyZaka / Smega numbers and bank accounts, with the names on them. When a customer sends a screenshot of a payment, we warn you if it went to someone else. Blank = use the invoice footer."
+              hint={`Your ${walletNames(current.country).join(" / ")} numbers and bank accounts, with the names on them. When a customer sends a screenshot of a payment, we warn you if it went to someone else. Blank = use the invoice footer.`}
             >
-              <Textarea name="payment_details" rows={2} maxLength={500} defaultValue={b.payment_details ?? ""} placeholder="Orange Money 71 234 567 (Neo Molefe) · FNB 62000000000 (Demo Hardware)" />
+              <Textarea name="payment_details" rows={2} maxLength={500} defaultValue={b.payment_details ?? ""} placeholder={`${walletNames(current.country)[0]} ${current.country.examplePhone} (Neo Molefe) · Bank 62000000000 (Demo Hardware)`} />
             </Field>
           </div>
         </Card>
@@ -193,10 +201,10 @@ export default async function SettingsPage() {
             <Checkbox name="loyalty_enabled" label="Run a loyalty programme" defaultChecked={b.loyalty_enabled} />
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Points per P10 paid">
+            <Field label={`Points per ${cur.symbol}10 paid`}>
               <Input name="loyalty_points_per_10" inputMode="decimal" defaultValue={String(b.loyalty_points_per_10)} />
             </Field>
-            <Field label="Value of 1 point (P)">
+            <Field label={`Value of 1 point (${cur.symbol})`}>
               <Input name="loyalty_point_value" inputMode="decimal" defaultValue={(Number(b.loyalty_point_value) / 100).toFixed(2)} />
             </Field>
             <Field label="Minimum points to redeem">
@@ -204,14 +212,14 @@ export default async function SettingsPage() {
             </Field>
           </div>
           <p className="mt-2 text-xs text-neutral-500">
-            Now: {String(b.loyalty_points_per_10)} point(s) per P10 × P{(Number(b.loyalty_point_value) / 100).toFixed(2)} = {((Number(b.loyalty_points_per_10) * Number(b.loyalty_point_value)) / 10).toFixed(1)}% back to customers.
+            Now: {String(b.loyalty_points_per_10)} point(s) per {cur.symbol}10 × {formatMoney(Number(b.loyalty_point_value), cur)} = {((Number(b.loyalty_points_per_10) * Number(b.loyalty_point_value)) / 10).toFixed(1)}% back to customers.
           </p>
         </Card>
 
         <Card>
           <h2 className="mb-4 font-semibold">Owner controls</h2>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Credit sales above this need your approval (P)">
+            <Field label={`Credit sales above this need your approval (${cur.symbol})`}>
               <Input
                 name="credit_approval_limit"
                 inputMode="decimal"
@@ -224,6 +232,25 @@ export default async function SettingsPage() {
           </div>
         </Card>
       </ActionForm>
+
+      <Card className="mt-6">
+        <h2 className="mb-1 font-semibold">Country and currency</h2>
+        <p className="mb-4 text-sm text-neutral-500">
+          {current.country.name}: prices in {current.currency.name} ({current.currency.symbol}), customers pay with {walletList(current.country)}, cash, card or bank
+          transfer. The country can only be changed before the first sale or payment is recorded.
+        </p>
+        <ActionForm action={changeCountry} submitLabel="Change country">
+          <Field label="Country">
+            <Select name="country" defaultValue={current.country.code} className="max-w-xs">
+              {COUNTRY_CODES.map((code) => (
+                <option key={code} value={code}>
+                  {COUNTRIES[code].name} ({COUNTRIES[code].currency.symbol})
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </ActionForm>
+      </Card>
     </>
   );
 }

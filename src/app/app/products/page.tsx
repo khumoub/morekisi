@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getSession, hasRole } from "@/lib/auth/session";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { Badge, buttonClass, Card, Input, PageHeader } from "@/components/ui";
 import { loadProducts } from "./data";
 
@@ -8,6 +8,7 @@ export const metadata = { title: "Products · Morekisi" };
 
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; filter?: string }> }) {
   const { current } = await getSession();
+  const cur = current.currency;
   const { q = "", filter } = await searchParams;
   const canEdit = hasRole(current.role, "manager");
   const all = await loadProducts(current.businessId, canEdit);
@@ -118,10 +119,10 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                   </td>
                   <td className="px-4 py-3 text-neutral-500">{p.category ?? "—"}</td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {formatPula(p.sell_price)}
+                    {formatMoney(p.sell_price, cur)}
                     <span className="text-neutral-400"> /{p.unit}</span>
                   </td>
-                  {canEdit && <td className="px-4 py-3 text-right tabular-nums text-neutral-500">{formatPula(p.cost_price ?? 0)}</td>}
+                  {canEdit && <td className="px-4 py-3 text-right tabular-nums text-neutral-500">{formatMoney(p.cost_price ?? 0, cur)}</td>}
                   <td className="px-4 py-3 text-right tabular-nums">
                     {!p.track_stock ? (
                       <span className="text-neutral-400">n/a</span>

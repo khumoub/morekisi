@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
-import { formatPula, parsePula } from "@/lib/money";
+import { formatMoney, parseMoney } from "@/lib/money";
 import { renderInvoicePdf, type InvoiceData } from "@/lib/pdf/invoice";
 import { toE164, toWaId } from "@/lib/phone";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
@@ -25,7 +25,7 @@ export async function saveSupplier(_prev: ActionResult, form: FormData): Promise
   const name = str(form, "name");
   if (name.length < 2) return { error: "Enter the supplier's name." };
   const raw = str(form, "phone");
-  const phone = raw ? toE164(raw) : null;
+  const phone = raw ? toE164(raw, current.country) : null;
   if (raw && !phone) return { error: "Enter a valid phone number." };
   const { error } = await adminClient()
     .from("suppliers")
@@ -37,13 +37,14 @@ export async function saveSupplier(_prev: ActionResult, form: FormData): Promise
 
 export async function createPO(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("manager");
+  const cur = current.currency;
   const supplier = str(form, "supplier_id");
   if (!supplier) return { error: "Choose a supplier (add one first if needed)." };
   const items: { product_id: string; qty: number; unit_cost: number }[] = [];
   for (const id of form.getAll("product_id").map(String)) {
     if (form.get(`use_${id}`) !== "on") continue;
     const qty = Number(str(form, `qty_${id}`));
-    const cost = parsePula(str(form, `cost_${id}`) || "0");
+    const cost = parseMoney(str(form, `cost_${id}`) || "0", cur);
     if (!Number.isFinite(qty) || qty <= 0) return { error: "Quantities must be more than 0." };
     if (cost === null) return { error: "Cost prices must be amounts." };
     items.push({ product_id: id, qty, unit_cost: cost });
@@ -63,6 +64,7 @@ export async function createPO(_prev: ActionResult, form: FormData): Promise<Act
 
 export async function sendPO(form: FormData): Promise<void> {
   const { current } = await requireRole("manager");
+  const cur = current.currency;
   const po = await ownPO(str(form, "id"), current.businessId);
   if (!po || !["draft", "sent"].includes(po.status)) return back("That purchase order can't be sent.");
   const db = adminClient();
@@ -73,7 +75,7 @@ export async function sendPO(form: FormData): Promise<void> {
   const contacts = await businessContacts(current.businessId);
   await contacts.sendTo(supplier.wa_id, {
     type: "text",
-    text: `Dumela ${supplier.name} 👋 Please find our purchase order *${po.po_no}* (${formatPula(Number(po.total))}) from *${current.businessName}*. Kindly confirm availability and delivery date. Thank you!`,
+    text: `${current.country.greeting} ${supplier.name} 👋 Please find our purchase order *${po.po_no}* (${formatMoney(Number(po.total), cur)}) from *${current.businessName}*. Kindly confirm availability and delivery date. Thank you!`,
   });
   const ok = await contacts.sendFileTo(supplier.wa_id, { data: pdf, filename: `${po.po_no}.pdf`, mimeType: "application/pdf" }, po.po_no);
   if (ok) await db.from("purchase_orders").update({ status: "sent", sent_at: new Date().toISOString() }).eq("id", po.id);

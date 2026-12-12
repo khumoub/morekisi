@@ -1,17 +1,5 @@
-import { formatPula } from "@/lib/money";
-import type { PaymentMethod, ShopSettings } from "@/lib/engine/types";
+import type { ShopSettings } from "@/lib/engine/types";
 
-export const METHOD_LABEL: Record<PaymentMethod, string> = {
-  cash: "Cash",
-  card: "Card",
-  orange_money: "Orange Money",
-  myzaka: "MyZaka",
-  smega: "Smega",
-  eft: "EFT / bank transfer",
-  credit: "Credit (on account)",
-  layby: "Lay-bye",
-  loyalty: "Loyalty points",
-};
 
 export function fmtQty(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
@@ -33,4 +21,3 @@ export function grandTotal(total: number, s: ShopSettings): number {
   return s.vatRegistered && !s.pricesIncludeVat ? total + vatIncluded(total, s) : total;
 }
 
-export { formatPula };

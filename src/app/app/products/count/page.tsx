@@ -2,7 +2,8 @@ import Link from "next/link";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { fmtDate } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Input, Notice, PageHeader } from "@/components/ui";
 import { submitCount } from "./actions";
@@ -11,10 +12,12 @@ export const metadata = { title: "Stock count · Morekisi" };
 
 const qty = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2))));
 const signed = (n: number) => (n > 0 ? `+${qty(n)}` : n < 0 ? `−${qty(-n)}` : "0");
-const money = (n: number) => (n < 0 ? `−${formatPula(-n)}` : n > 0 ? `+${formatPula(n)}` : formatPula(0));
+const money = (n: number, cur: Currency) => (n < 0 ? `−${formatMoney(-n, cur)}` : n > 0 ? `+${formatMoney(n, cur)}` : formatMoney(0, cur));
 
 export default async function StockCountPage({ searchParams }: { searchParams: Promise<{ done?: string; branch?: string }> }) {
   const { current } = await requireRole("manager");
+  const tz = current.timezone;
+  const cur = current.currency;
   const { done, branch: wanted } = await searchParams;
   const db = adminClient();
   const { data: branches } = await db.from("branches").select("id, name").eq("business_id", current.businessId).eq("active", true).order("is_main", { ascending: false }).order("name");
@@ -46,7 +49,7 @@ export default async function StockCountPage({ searchParams }: { searchParams: P
       {justDone && (
         <div className="mb-6">
           <Notice tone="success">
-            {justDone.count_no} saved: {justDone.lines_changed} of {justDone.lines} products adjusted. Difference at cost: {money(Number(justDone.variance_value))}.
+            {justDone.count_no} saved: {justDone.lines_changed} of {justDone.lines} products adjusted. Difference at cost: {money(Number(justDone.variance_value), cur)}.
           </Notice>
         </div>
       )}
@@ -112,11 +115,11 @@ export default async function StockCountPage({ searchParams }: { searchParams: P
                   <div>
                     <p className="font-medium">{c.count_no}</p>
                     <p className="text-xs text-neutral-500">
-                      {fmtDate(c.created_at)} · {(c.counter as unknown as { name: string } | null)?.name ?? "—"}
+                      {fmtDate(c.created_at, false, tz)} · {(c.counter as unknown as { name: string } | null)?.name ?? "—"}
                       {c.approver ? ` · approved by ${(c.approver as unknown as { name: string }).name}` : ""} · {c.channel === "whatsapp" ? "WhatsApp" : "dashboard"}
                     </p>
                   </div>
-                  <Badge tone={value < 0 ? "red" : value > 0 ? "amber" : "green"}>{money(value)}</Badge>
+                  <Badge tone={value < 0 ? "red" : value > 0 ? "amber" : "green"}>{money(value, cur)}</Badge>
                 </div>
                 <p className="mt-2 text-sm">
                   {c.lines} counted, {c.lines_changed} adjusted

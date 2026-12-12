@@ -40,14 +40,14 @@ export const INTENTS = [
   "unclear", // can't tell — `reply` holds a clarifying question
 ] as const;
 
-export const PAYMENT_METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "eft", "credit"] as const;
+export const PAYMENT_METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "mpesa", "mtn_momo", "airtel_money", "ecocash", "ewallet", "mobile_money", "eft", "credit"] as const;
 export const ORDER_ACTIONS = ["accept", "reject", "ready", "out_for_delivery", "delivered", "cancel"] as const;
 export const PERIODS = ["today", "yesterday", "this_week", "last_week", "this_month", "last_month"] as const;
 
 export const lineSchema = z.object({
   product: z.string(), // exact catalogue name if confident, else the words used
   qty: z.number().nullable(),
-  unit_price: z.number().nullable(), // Pula, only if the person said a price
+  unit_price: z.number().nullable(), // main currency unit, only if the person said a price
 });
 
 export const interpretationSchema = z.object({
@@ -55,7 +55,7 @@ export const interpretationSchema = z.object({
   items: z.array(lineSchema),
   customer: z.string().nullable(),
   payment_method: z.enum(PAYMENT_METHODS).nullable(),
-  amount: z.number().nullable(), // Pula, for payments
+  amount: z.number().nullable(), // main currency unit, for payments
   supplier: z.string().nullable(),
   period: z.enum(PERIODS).nullable(),
   quote_no: z.string().nullable(), // for accept_quote: "QT-00012"
@@ -66,7 +66,7 @@ export const interpretationSchema = z.object({
   expense_category: z.enum(EXPENSE_CATEGORIES).nullable(), // for record_expense
   description: z.string().nullable(), // for record_expense: what the money was for
   branch: z.string().nullable(), // for transfer_stock: the branch the stock goes to
-  takings: z.object({ cash: z.number().nullable(), card: z.number().nullable(), mobile: z.number().nullable() }).nullable(), // cash_up, Pula
+  takings: z.object({ cash: z.number().nullable(), card: z.number().nullable(), mobile: z.number().nullable() }).nullable(), // cash_up, main currency unit
   question: z.string().nullable(), // for "ask": the question restated clearly
   reply: z.string().nullable(), // for "unclear"/"help": what to say back
   language: z.enum(["en", "tn"]), // reply in English or Setswana

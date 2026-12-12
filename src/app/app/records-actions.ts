@@ -1,10 +1,11 @@
 "use server";
+import { ALL_SALE_METHODS } from "@/lib/countries";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getSession, hasRole, requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
 import { toE164, toWaId } from "@/lib/phone";
 import type { ActionResult } from "@/components/action-form";
 
@@ -15,7 +16,7 @@ import type { ActionResult } from "@/components/action-form";
  */
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
-const METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "eft", "credit"] as const;
+const METHODS = ALL_SALE_METHODS;
 
 export async function voidSale(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const session = await requireRole("manager");
@@ -69,8 +70,8 @@ export async function saveCustomer(_prev: ActionResult, form: FormData): Promise
   if (name.length < 2) return { error: "Enter the customer's name." };
 
   const rawPhone = str(form, "phone");
-  const phone = rawPhone ? toE164(rawPhone) : null;
-  if (rawPhone && !phone) return { error: "Enter a valid phone number, e.g. 71 234 567." };
+  const phone = rawPhone ? toE164(rawPhone, session.current.country) : null;
+  if (rawPhone && !phone) return { error: `Enter a valid phone number, e.g. ${session.current.country.examplePhone}.` };
 
   const fields: Record<string, unknown> = {
     name,
@@ -85,7 +86,7 @@ export async function saveCustomer(_prev: ActionResult, form: FormData): Promise
       .filter(Boolean),
   };
   if (hasRole(session.current.role, "manager") && form.has("credit_limit")) {
-    const limit = parsePula(str(form, "credit_limit") || "0");
+    const limit = parseMoney(str(form, "credit_limit") || "0", session.current.currency);
     if (limit === null) return { error: "Credit limit must be an amount, e.g. 5000." };
     fields.credit_limit = limit;
   }

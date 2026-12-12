@@ -2,10 +2,11 @@ import Link from "next/link";
 import { getSession } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { fmtDate } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, PageHeader, Select } from "@/components/ui";
 import { convertQuoteToSale } from "../records-actions";
+import { MethodOptions } from "@/components/method-options";
 
 export const metadata = { title: "Quotations · Morekisi" };
 
@@ -13,6 +14,8 @@ const TONE = { open: "green", accepted: "neutral", expired: "amber", cancelled: 
 
 export default async function QuotationsPage({ searchParams }: { searchParams: Promise<{ convert?: string }> }) {
   const { current } = await getSession();
+  const tz = current.timezone;
+  const cur = current.currency;
   const { convert } = await searchParams;
   const db = await userClient();
   const { data: quotes, error } = await db
@@ -63,10 +66,10 @@ export default async function QuotationsPage({ searchParams }: { searchParams: P
                       {q.quote_no}
                     </a>
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3">{fmtDate(q.created_at)}</td>
+                  <td className="whitespace-nowrap px-4 py-3">{fmtDate(q.created_at, false, tz)}</td>
                   <td className="px-4 py-3">{q.who}</td>
-                  <td className="whitespace-nowrap px-4 py-3">{fmtDate(`${q.valid_until}T12:00:00Z`)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{formatPula(Number(q.total))}</td>
+                  <td className="whitespace-nowrap px-4 py-3">{fmtDate(`${q.valid_until}T12:00:00Z`, false, tz)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{formatMoney(Number(q.total), cur)}</td>
                   <td className="px-4 py-3">
                     <Badge tone={TONE[q.shown] ?? "neutral"}>{q.shown}</Badge>
                   </td>
@@ -90,7 +93,7 @@ export default async function QuotationsPage({ searchParams }: { searchParams: P
       {toConvert && toConvert.status === "open" && (
         <Card className="mt-6 max-w-md">
           <h2 className="mb-1 font-semibold">
-            {toConvert.quote_no} accepted: {formatPula(Number(toConvert.total))}
+            {toConvert.quote_no} accepted: {formatMoney(Number(toConvert.total), cur)}
           </h2>
           <p className="mb-4 text-sm text-neutral-500">
             Creates an invoice at the quoted prices{toConvert.shown === "expired" ? " (this quotation has expired)" : ""} and takes the items out of stock.
@@ -98,13 +101,7 @@ export default async function QuotationsPage({ searchParams }: { searchParams: P
           <ActionForm action={convertQuoteToSale} submitLabel="Create invoice">
             <input type="hidden" name="id" value={toConvert.id} />
             <Select name="method" defaultValue="cash">
-              <option value="cash">Cash</option>
-              <option value="card">Card</option>
-              <option value="orange_money">Orange Money</option>
-              <option value="myzaka">MyZaka</option>
-              <option value="smega">Smega</option>
-              <option value="eft">EFT / bank transfer</option>
-              <option value="credit">On account (credit)</option>
+              <MethodOptions country={current.country} credit />
             </Select>
           </ActionForm>
         </Card>

@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { hasRole, loadSession } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
-import { parsePula } from "@/lib/money";
+import { parseMoney, BWP } from "@/lib/money";
 import { orangeConfigFor, startOrangePayment } from "@/lib/payments/orange-money-service";
 
 const back = (msg: string) => redirect(`/billing?done=${encodeURIComponent(msg)}`);
@@ -24,7 +24,7 @@ export async function choosePlan(form: FormData): Promise<void> {
 /** The owner says they've paid; a platform admin checks the money arrived and records the payment. */
 export async function claimPayment(form: FormData): Promise<void> {
   const current = await owner();
-  const amount = parsePula(str(form, "amount"));
+  const amount = parseMoney(str(form, "amount"), BWP);
   const reference = str(form, "reference");
   if (!amount || amount <= 0) back("⚠️ Enter the amount you paid.");
   if (reference.length < 3) back("⚠️ Enter the payment reference so we can find your payment.");

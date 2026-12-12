@@ -2,13 +2,14 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
-import { formatPula, parsePula } from "@/lib/money";
+import { formatMoney, parseMoney } from "@/lib/money";
+import { methodName } from "@/lib/countries";
 import { groupOverview } from "@/lib/groups/data";
 import { ENTRY_LABEL, MONEY_IN, hasSavings, nextInLine, shareOut, type EntryKind } from "@/lib/groups/ledger";
 import { ActionForm } from "@/components/action-form";
 import { buttonClass, Card, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { recordEntry, recordPayout, recordShareOut } from "../actions";
-import { MethodSelect, dateLabel, methodLabel } from "../ui";
+import { MethodSelect, dateLabel } from "../ui";
 
 export const metadata = { title: "Group book · Morekisi" };
 
@@ -26,6 +27,7 @@ interface Entry {
 
 export default async function GroupBookPage({ searchParams }: { searchParams: Promise<{ pool?: string; shared?: string }> }) {
   const { current } = await getSession();
+  const cur = current.currency;
   if (current.businessType !== "group") redirect("/app");
   const { pool: poolParam, shared } = await searchParams;
   const g = await groupOverview(current.businessId);
@@ -62,13 +64,13 @@ export default async function GroupBookPage({ searchParams }: { searchParams: Pr
 
   // Accumulating: share-out of the pool by what each member saved this cycle
   const loansOut = g.positions.reduce((s, p) => s + p.loanOwed, 0);
-  const pool = Math.max(0, Math.min(parsePula(poolParam ?? "") ?? g.inHand, g.inHand));
+  const pool = Math.max(0, Math.min(parseMoney(poolParam ?? "", cur) ?? g.inHand, g.inHand));
   const shares = accumulating ? shareOut(g.positions.map((p) => ({ ...p, saved: p.cycleSaved })), pool).filter((s) => s.saved > 0) : [];
   const savedTotal = shares.reduce((s, m) => s + m.cycleSaved, 0);
 
   return (
     <>
-      <PageHeader title="Group book" description={`Every pula in and out of ${g.name}${g.rules.cycleStart ? `, this cycle since ${dateLabel(g.rules.cycleStart)}` : ""}.`} />
+      <PageHeader title="Group book" description={`Every ${cur.name.toLowerCase()} in and out of ${g.name}${g.rules.cycleStart ? `, this cycle since ${dateLabel(g.rules.cycleStart)}` : ""}.`} />
       {shared && (
         <div className="mb-4">
           <Notice tone="success">Share-out recorded. A new savings cycle starts tomorrow.</Notice>
@@ -83,7 +85,7 @@ export default async function GroupBookPage({ searchParams }: { searchParams: Pr
         ].map(([label, value]) => (
           <div key={label} className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
             <p className="text-xs text-neutral-500">{label}</p>
-            <p className="mt-1 whitespace-nowrap text-lg font-semibold tabular-nums">{formatPula(Number(value))}</p>
+            <p className="mt-1 whitespace-nowrap text-lg font-semibold tabular-nums">{formatMoney(Number(value), cur)}</p>
           </div>
         ))}
       </div>
@@ -100,7 +102,7 @@ export default async function GroupBookPage({ searchParams }: { searchParams: Pr
                   <dt>{ENTRY_LABEL[c.kind as EntryKind] ?? c.kind}</dt>
                   <dd className={`text-right tabular-nums ${MONEY_IN.includes(c.kind as EntryKind) ? "text-emerald-700" : "text-red-700"}`}>
                     {MONEY_IN.includes(c.kind as EntryKind) ? "+" : "−"}
-                    {formatPula(c.total)}
+                    {formatMoney(c.total, cur)}
                   </dd>
                 </div>
               ))}
@@ -131,11 +133,11 @@ export default async function GroupBookPage({ searchParams }: { searchParams: Pr
                       ))}
                     </Select>
                   </Field>
-                  <Field label="Amount (P)">
+                  <Field label={`Amount (${cur.symbol})`}>
                     <Input name="amount" inputMode="decimal" required defaultValue={String((g.rules.contribution * active.length) / 100)} />
                   </Field>
                   <Field label="Paid by">
-                    <MethodSelect />
+                    <MethodSelect country={current.country} />
                   </Field>
                   <Field label="Reference">
                     <Input name="reference" maxLength={120} />
@@ -158,14 +160,14 @@ export default async function GroupBookPage({ searchParams }: { searchParams: Pr
                     <option value="other_in">Money in</option>
                   </Select>
                 </Field>
-                <Field label="Amount (P)">
+                <Field label={`Amount (${cur.symbol})`}>
                   <Input name="amount" inputMode="decimal" required />
                 </Field>
                 <Field label="What for">
                   <Input name="note" required maxLength={300} placeholder="Bank charges" />
                 </Field>
                 <Field label="Paid by">
-                  <MethodSelect />
+                  <MethodSelect country={current.country} />
                 </Field>
                 <Field label="Date">
                   <Input name="entry_date" type="date" defaultValue={g.today} max={g.today} />
@@ -184,10 +186,10 @@ export default async function GroupBookPage({ searchParams }: { searchParams: Pr
           <h2 className="mb-1 font-semibold">Share-out</h2>
           <p className="mb-4 text-sm text-neutral-500">
             At the end of the cycle the money in hand (savings plus the interest earned on loans) is shared in proportion to what each member saved this cycle.
-            {loansOut > 0 && ` ${formatPula(loansOut)} is still out on loan: it's usually collected first.`}
+            {loansOut > 0 && ` ${formatMoney(loansOut, cur)} is still out on loan: it's usually collected first.`}
           </p>
           <form className="mb-4 flex flex-wrap items-end gap-2">
-            <Field label="Amount to share (P)">
+            <Field label={`Amount to share (${cur.symbol})`}>
               <Input name="pool" inputMode="decimal" defaultValue={String(pool / 100)} className="w-40" />
             </Field>
             <button className={buttonClass("secondary")}>Work it out</button>
@@ -198,41 +200,41 @@ export default async function GroupBookPage({ searchParams }: { searchParams: Pr
             </Card>
           ) : (
             <Card>
-              <ActionForm action={recordShareOut} submitLabel={`Record share-out of ${formatPula(shares.reduce((s, m) => s + m.share, 0))}`}>
+              <ActionForm action={recordShareOut} submitLabel={`Record share-out of ${formatMoney(shares.reduce((s, m) => s + m.share, 0), cur)}`}>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-left text-xs text-neutral-500">
                       <th className="py-1 font-normal">Member</th>
                       <th className="py-1 text-right font-normal">Saved</th>
-                      <th className="py-1 text-right font-normal">Share (P)</th>
+                      <th className="py-1 text-right font-normal">Share ({cur.symbol})</th>
                     </tr>
                   </thead>
                   <tbody>
                     {shares.map((s) => (
                       <tr key={s.memberId} className="border-t border-neutral-100 dark:border-neutral-800">
                         <td className="py-1.5 pr-2">{s.name}</td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{formatPula(s.cycleSaved)}</td>
+                        <td className="py-1.5 pr-3 text-right tabular-nums">{formatMoney(s.cycleSaved, cur)}</td>
                         <td className="py-1.5 text-right">
                           {isOwner ? (
                             <div className="ml-auto w-28">
                               <Input name={`share_${s.memberId}`} inputMode="decimal" defaultValue={(s.share / 100).toFixed(2)} className="text-right" aria-label={`Share for ${s.name}`} />
                             </div>
                           ) : (
-                            <span className="tabular-nums">{formatPula(s.share)}</span>
+                            <span className="tabular-nums">{formatMoney(s.share, cur)}</span>
                           )}
                         </td>
                       </tr>
                     ))}
                     <tr className="border-t border-neutral-200 font-medium dark:border-neutral-700">
                       <td className="py-1.5">Total</td>
-                      <td className="py-1.5 pr-3 text-right tabular-nums">{formatPula(savedTotal)}</td>
-                      <td className="py-1.5 text-right tabular-nums">{formatPula(shares.reduce((s, m) => s + m.share, 0))}</td>
+                      <td className="py-1.5 pr-3 text-right tabular-nums">{formatMoney(savedTotal, cur)}</td>
+                      <td className="py-1.5 text-right tabular-nums">{formatMoney(shares.reduce((s, m) => s + m.share, 0), cur)}</td>
                     </tr>
                   </tbody>
                 </table>
                 {isOwner ? (
                   <Field label="Paid out by">
-                    <MethodSelect />
+                    <MethodSelect country={current.country} />
                   </Field>
                 ) : (
                   <p className="text-sm text-neutral-500">Only the owner can record the share-out.</p>
@@ -268,14 +270,14 @@ export default async function GroupBookPage({ searchParams }: { searchParams: Pr
                   </p>
                   <p className="text-xs text-neutral-500">
                     {dateLabel(e.entry_date)}
-                    {e.method && ` · ${methodLabel(e.method)}`}
+                    {e.method && ` · ${methodName(e.method, current.country)}`}
                     {e.reference && ` · ${e.reference}`}
                     {e.note && ` · ${e.note}`}
                   </p>
                 </div>
                 <span className={`whitespace-nowrap pr-1 font-medium tabular-nums ${isIn ? "text-emerald-700" : "text-red-700"}`}>
                   {isIn ? "+" : "−"}
-                  {formatPula(Number(e.amount))}
+                  {formatMoney(Number(e.amount), cur)}
                 </span>
               </li>
             );

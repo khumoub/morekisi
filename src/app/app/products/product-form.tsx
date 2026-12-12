@@ -10,11 +10,15 @@ export function ProductForm({
   product,
   categories,
   businessType = "retail",
+  symbol = "P",
 }: {
   product?: ProductRow;
   categories: { id: string; name: string }[];
   businessType?: BusinessType;
+  /** The currency symbol for the labels. */
+  symbol?: string;
 }) {
+  const cur = { symbol };
   const isNew = !product;
   const kind = product?.kind ?? (businessType === "services" ? "service" : "product");
   return (
@@ -31,7 +35,7 @@ export function ProductForm({
           <Field label="Takes (minutes)" hint="Services only: how long a booking lasts.">
             <Input name="duration_minutes" inputMode="numeric" defaultValue={product?.duration_minutes ?? ""} placeholder="45" />
           </Field>
-          <Field label="Deposit to book (P)" hint="Services only. Paid by link on WhatsApp; 0 = none.">
+          <Field label={`Deposit to book (${cur.symbol})`} hint="Services only. Paid by link on WhatsApp; 0 = none.">
             <Input name="deposit" inputMode="decimal" defaultValue={pula(product?.deposit ?? 0)} placeholder="0.00" />
           </Field>
         </div>
@@ -61,10 +65,10 @@ export function ProductForm({
         <Field label="…or a new category">
           <Input name="new_category" placeholder="e.g. Plumbing" />
         </Field>
-        <Field label="Selling price (P)" hint={'Including VAT, as on the shelf. "95" or "95.00".'}>
+        <Field label={`Selling price (${cur.symbol})`} hint={'Including VAT, as on the shelf. "95" or "95.00".'}>
           <Input name="sell_price" inputMode="decimal" defaultValue={pula(product?.sell_price)} placeholder="95.00" required />
         </Field>
-        <Field label="Cost price (P)" hint="Excluding VAT. Only owners and managers can see this.">
+        <Field label={`Cost price (${cur.symbol})`} hint="Excluding VAT. Only owners and managers can see this.">
           <Input name="cost_price" inputMode="decimal" defaultValue={pula(product?.cost_price)} placeholder="78.00" />
         </Field>
         <Field label="Unit" hint="bag, each, m, kg, sheet, litre…">

@@ -4,6 +4,7 @@ import { userClient } from "@/lib/db/user";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Field, Input, Notice, PageHeader } from "@/components/ui";
 import { connectOrangeMoney, disconnectOrangeMoney } from "../actions";
+import { walletList } from "@/lib/countries";
 
 export const metadata = { title: "Online payments · Morekisi" };
 
@@ -17,6 +18,21 @@ export default async function PaymentsPage() {
     .eq("provider", "orange_money")
     .eq("active", true)
     .maybeSingle();
+  if (current.country.code !== "BW") {
+    return (
+      <>
+        <PageHeader title="Online payments" description="Pay links in WhatsApp messages." />
+        <Card className="max-w-2xl">
+          <h2 className="mb-1 font-semibold">Not yet available in {current.country.name}</h2>
+          <p className="text-sm text-neutral-500">
+            Online card and mobile money checkout is only connected for Orange Money in Botswana for now. Your customers can still pay you directly with{" "}
+            {walletList(current.country)} or a bank transfer: put your numbers under Settings → How customers pay you, and they can send a screenshot of the payment on
+            WhatsApp for you to confirm.
+          </p>
+        </Card>
+      </>
+    );
+  }
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "your-domain";
 

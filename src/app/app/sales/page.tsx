@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
-import { fmtDate, METHOD_LABEL } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { fmtDate } from "@/lib/format-date";
+import { methodName } from "@/lib/countries";
+import { formatMoney } from "@/lib/money";
 import { ActionForm } from "@/components/action-form";
 import { Badge, buttonClass, Card, Input, PageHeader } from "@/components/ui";
 import { voidSale } from "../records-actions";
@@ -11,6 +12,8 @@ export const metadata = { title: "Sales · Morekisi" };
 
 export default async function SalesPage({ searchParams }: { searchParams: Promise<{ q?: string; void?: string }> }) {
   const { current } = await getSession();
+  const tz = current.timezone;
+  const cur = current.currency;
   const { q = "", void: voidId } = await searchParams;
   const canVoid = hasRole(current.role, "manager");
   const db = await userClient();
@@ -32,7 +35,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     <>
       <PageHeader
         title="Sales"
-        description={`${completed.length} invoices shown · ${formatPula(total)}`}
+        description={`${completed.length} invoices shown · ${formatMoney(total, cur)}`}
         actions={
           <>
             <Link href="/app/counter" className={buttonClass()}>
@@ -82,12 +85,12 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                         </span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3">{fmtDate(s.created_at, true)}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{fmtDate(s.created_at, true, tz)}</td>
                     <td className="px-4 py-3">{(s.customers as unknown as { name: string } | null)?.name ?? "Cash customer"}</td>
                     <td className="px-4 py-3">
-                      {s.payment_method === "credit" ? <Badge tone="amber">Credit</Badge> : METHOD_LABEL[s.payment_method]}
+                      {s.payment_method === "credit" ? <Badge tone="amber">Credit</Badge> : methodName(s.payment_method, current.country)}
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums">{formatPula(Number(s.total))}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{formatMoney(Number(s.total), cur)}</td>
                     <td className="px-4 py-3 text-neutral-500">{(s.business_users as unknown as { name: string } | null)?.name ?? "—"}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right">
                       <a href={`/app/sales/${s.id}/pdf`} target="_blank" className="text-emerald-700 underline">

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { groupOverview } from "@/lib/groups/data";
 import { hasBurial } from "@/lib/groups/ledger";
 import { ActionForm } from "@/components/action-form";
@@ -38,6 +38,7 @@ const DONE = { approved: "Claim approved. The treasurer can now record the payme
 
 export default async function ClaimsPage({ searchParams }: { searchParams: Promise<{ new?: string; done?: string }> }) {
   const { current } = await getSession();
+  const cur = current.currency;
   if (current.businessType !== "group") redirect("/app");
   const { new: created, done } = await searchParams;
   const g = await groupOverview(current.businessId);
@@ -96,7 +97,7 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Promi
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="whitespace-nowrap font-semibold tabular-nums">{formatPula(Number(c.amount))}</span>
+                    <span className="whitespace-nowrap font-semibold tabular-nums">{formatMoney(Number(c.amount), cur)}</span>
                     <Badge tone={tone}>{label}</Badge>
                   </div>
                 </div>
@@ -125,17 +126,17 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Promi
                 {c.status === "pending" && !isOwner && <p className="mt-3 text-sm text-neutral-500">Waiting for the owner (chairperson) to approve.</p>}
                 {c.status === "approved" && isManager && (
                   <div className="mt-4">
-                    <ActionForm action={payClaim} submitLabel={`Record payment of ${formatPula(Number(c.amount))}`}>
+                    <ActionForm action={payClaim} submitLabel={`Record payment of ${formatMoney(Number(c.amount), cur)}`}>
                       <input type="hidden" name="claim_id" value={c.id} />
                       <div className="grid gap-4 sm:grid-cols-2">
                         <Field label="Paid by">
-                          <MethodSelect defaultValue="eft" />
+                          <MethodSelect country={current.country} defaultValue="eft" />
                         </Field>
                         <Field label="Reference">
                           <Input name="reference" maxLength={120} />
                         </Field>
                       </div>
-                      <p className="text-sm text-neutral-500">In hand: {formatPula(g.inHand)}</p>
+                      <p className="text-sm text-neutral-500">In hand: {formatMoney(g.inHand, cur)}</p>
                     </ActionForm>
                   </div>
                 )}

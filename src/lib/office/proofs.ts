@@ -2,15 +2,17 @@
  * The ✅ Received / ❌ Not received buttons on a "Payment to check" alert. Only owners and managers
  * can confirm money; the customer is told either way.
  */
-import { formatPula } from "@/lib/money";
-import { METHOD_LABEL, oneTap, proofDecisionMessage } from "@/lib/payments/proof-messages";
+import { countryOf, curOf } from "@/lib/engine/currency";
+import { methodName } from "@/lib/countries";
+import { formatMoney } from "@/lib/money";
+import { oneTap, proofDecisionMessage } from "@/lib/payments/proof-messages";
 import { simulatorEnabled } from "@/lib/simulator";
 import type { Context, ProofInfo } from "@/lib/engine/types";
 
 async function tellCustomer(ctx: Context, p: ProofInfo) {
   if (!p.customerWaId) return;
   const convo = await ctx.repo.conversationFor(ctx.business.id, p.customerWaId);
-  const msg = proofDecisionMessage(p, ctx.business.name, convo.lastInboundAt, ctx.now, simulatorEnabled());
+  const msg = proofDecisionMessage(p, ctx.business.name, convo.lastInboundAt, ctx.now, simulatorEnabled(), curOf(ctx));
   if (msg) await ctx.sendTo(p.customerWaId, msg);
 }
 
@@ -43,7 +45,7 @@ export async function handleProofButton(ctx: Context, id: string): Promise<boole
       await ctx.reply({ type: "text", text: `⚠️ Couldn't record it: ${err instanceof Error ? err.message : "error"}. Use *Payments to check* in the dashboard.` });
       return true;
     }
-    await ctx.reply({ type: "text", text: `✅ Recorded ${formatPula(done.confirmedAmount!)} ${METHOD_LABEL[p.method!]} from ${p.customerName}${done.targetLabel ? ` for ${done.targetLabel}` : ""}. ${p.customerName.split(" ")[0]} has been told.` });
+    await ctx.reply({ type: "text", text: `✅ Recorded ${formatMoney(done.confirmedAmount!, curOf(ctx))} ${methodName(p.method!, countryOf(ctx))} from ${p.customerName}${done.targetLabel ? ` for ${done.targetLabel}` : ""}. ${p.customerName.split(" ")[0]} has been told.` });
     await tellCustomer(ctx, done);
   } else if (action === "no") {
     const done = await ctx.repo.rejectPaymentProof(p.id, user.id, "not received");

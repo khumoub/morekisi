@@ -9,7 +9,8 @@
  * the window isn't messaged (WhatsApp would refuse it). Pure, so it can be unit-tested.
  */
 import { inServiceWindow, templateSafe } from "@/lib/engine/alerts";
-import { formatPula } from "@/lib/money";
+import { BWP, formatMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 import type { JobInfo, JobStatus } from "@/lib/engine/types";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 
@@ -43,29 +44,29 @@ export function jobTitle(j: Pick<JobInfo, "item" | "itemRef" | "jobNo">): string
 }
 
 /** The quote: one line per part or labour item, then the total. */
-export function jobQuoteText(j: JobInfo): string {
-  const lines = j.lines.map((l) => `• ${l.description}${l.qty !== 1 ? ` × ${qty(l.qty)}` : ""}: ${formatPula(Math.round(l.qty * l.unitPrice))}`);
-  return [...lines, `*Total: ${formatPula(j.total)}*${j.paid > 0 ? ` (paid ${formatPula(j.paid)})` : ""}`].join("\n");
+export function jobQuoteText(j: JobInfo, cur: Currency = BWP): string {
+  const lines = j.lines.map((l) => `• ${l.description}${l.qty !== 1 ? ` × ${qty(l.qty)}` : ""}: ${formatMoney(Math.round(l.qty * l.unitPrice), cur)}`);
+  return [...lines, `*Total: ${formatMoney(j.total, cur)}*${j.paid > 0 ? ` (paid ${formatMoney(j.paid, cur)})` : ""}`].join("\n");
 }
 
 /** One job as text, for the customer. */
-export function jobSummary(j: JobInfo): string {
+export function jobSummary(j: JobInfo, cur: Currency = BWP): string {
   const parts = [`🔧 *${jobTitle(j)}*`, JOB_STATUS_LABEL[j.status]];
-  if (j.status === "quoted" || j.status === "ready") parts.push(jobQuoteText(j));
+  if (j.status === "quoted" || j.status === "ready") parts.push(jobQuoteText(j, cur));
   return parts.join("\n");
 }
 
 /** The sentence about the job, also used as the template's {{3}}. */
-export function jobNoticeText(kind: JobNotice, j: JobInfo, payUrl?: string | null): string {
+export function jobNoticeText(kind: JobNotice, j: JobInfo, payUrl?: string | null, cur: Currency = BWP): string {
   const what = `${j.item}${j.itemRef ? ` (${j.itemRef})` : ""}, job ${j.jobNo}`;
   switch (kind) {
     case "received":
       return `we've received your ${what}. We'll let you know what it needs and what it will cost.`;
     case "quote":
-      return `the quote for your ${what} is ${formatPula(j.total)}. Reply YES to go ahead or NO if you don't want the work done.`;
+      return `the quote for your ${what} is ${formatMoney(j.total, cur)}. Reply YES to go ahead or NO if you don't want the work done.`;
     case "ready": {
       const due = jobToPay(j);
-      return `your ${what} is ready for collection. ${due > 0 ? `To pay: ${formatPula(due)}.${payUrl ? ` Pay online: ${payUrl}` : ""}` : "It's paid."}`;
+      return `your ${what} is ready for collection. ${due > 0 ? `To pay: ${formatMoney(due, cur)}.${payUrl ? ` Pay online: ${payUrl}` : ""}` : "It's paid."}`;
     }
     case "cancelled":
       return `your ${what} has been cancelled. Please come and collect your item.`;
@@ -78,15 +79,16 @@ export function jobNotice(
   shop: string,
   lastInboundAt: string | null,
   now: Date,
-  opts: { template?: string; free?: boolean; payUrl?: string | null } = {},
+  opts: { template?: string; free?: boolean; payUrl?: string | null; currency?: Currency } = {},
 ): OutboundMessage | null {
+  const cur = opts.currency ?? BWP;
   const first = j.customerName.split(" ")[0] || "there";
   if (opts.free || inServiceWindow(lastInboundAt, now)) {
     const head = `🔧 *${shop}*\nHello ${first}, `;
     if (kind === "quote") {
       return {
         type: "buttons",
-        body: `${head}here's the quote for your ${j.item}${j.itemRef ? ` (${j.itemRef})` : ""}, job ${j.jobNo}:\n\n${jobQuoteText(j)}\n\nShall we go ahead?`,
+        body: `${head}here's the quote for your ${j.item}${j.itemRef ? ` (${j.itemRef})` : ""}, job ${j.jobNo}:\n\n${jobQuoteText(j, cur)}\n\nShall we go ahead?`,
         buttons: [
           { id: JOB.approve(j.id), title: "✅ Approve" },
           { id: JOB.decline(j.id), title: "❌ Decline" },
@@ -95,10 +97,10 @@ export function jobNotice(
     }
     if (kind === "ready") {
       const due = jobToPay(j);
-      const pay = due > 0 ? `\n\n${jobQuoteText(j)}\n\nTo pay: *${formatPula(due)}*${opts.payUrl ? `\nPay online now: ${opts.payUrl}` : ""}` : "\n\nIt's all paid.";
+      const pay = due > 0 ? `\n\n${jobQuoteText(j, cur)}\n\nTo pay: *${formatMoney(due, cur)}*${opts.payUrl ? `\nPay online now: ${opts.payUrl}` : ""}` : "\n\nIt's all paid.";
       return { type: "text", text: `${head}your ${j.item}${j.itemRef ? ` (${j.itemRef})` : ""} is ready for collection ✅ (job ${j.jobNo}).${pay}` };
     }
-    return { type: "buttons", body: `${head}${jobNoticeText(kind, j)}`, buttons: [{ id: JOB.mine, title: "🔧 My jobs" }] };
+    return { type: "buttons", body: `${head}${jobNoticeText(kind, j, null, cur)}`, buttons: [{ id: JOB.mine, title: "🔧 My jobs" }] };
   }
   if (!opts.template) return null;
   return {
@@ -106,6 +108,6 @@ export function jobNotice(
     name: opts.template,
     language: process.env.WHATSAPP_TEMPLATE_LANG ?? "en",
     category: "utility",
-    components: [{ type: "body", parameters: [first, shop, jobNoticeText(kind, j, opts.payUrl)].map((p) => ({ type: "text" as const, text: templateSafe(p) })) }],
+    components: [{ type: "body", parameters: [first, shop, jobNoticeText(kind, j, opts.payUrl, cur)].map((p) => ({ type: "text" as const, text: templateSafe(p) })) }],
   };
 }

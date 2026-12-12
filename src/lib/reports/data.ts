@@ -1,7 +1,8 @@
 import "server-only";
 import { adminClient } from "@/lib/db/server";
 import { localDate } from "@/lib/office/flows";
-import { formatPula } from "@/lib/money";
+import { BWP, formatMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 import { periodRange } from "@/lib/periods";
 
 /**
@@ -157,7 +158,7 @@ export async function debtorAgeing(businessId: string, now: Date): Promise<Agein
 }
 
 /** The owner's evening WhatsApp summary. */
-export async function dailySummaryText(businessId: string, shopName: string, now: Date, timeZone: string): Promise<string> {
+export async function dailySummaryText(businessId: string, shopName: string, now: Date, timeZone: string, cur: Currency = BWP): Promise<string> {
   const db = adminClient();
   const { from, to } = periodRange("today", now, timeZone);
   const today = localDate(now, timeZone);
@@ -171,12 +172,12 @@ export async function dailySummaryText(businessId: string, shopName: string, now
   return [
     `🌙 *Today at ${shopName}* (${today})`,
     "",
-    `Sales: *${formatPula(r.sales.revenue)}* from ${r.sales.count} invoice${r.sales.count === 1 ? "" : "s"}`,
-    `Gross profit: *${formatPula(r.sales.grossProfit)}*`,
-    ...(r.expenses.total ? [`Expenses: ${formatPula(r.expenses.total)}`] : []),
-    ...(r.sales.credit ? [`On credit: ${formatPula(r.sales.credit)}`] : []),
-    ...(r.paymentsReceived ? [`Payments received: ${formatPula(r.paymentsReceived)}`] : []),
-    `Cash-up: ${!cash ? "not done yet" : cash.difference === 0 ? "✅ balanced" : cash.difference < 0 ? `⚠️ ${formatPula(-cash.difference)} short` : `⬆️ ${formatPula(cash.difference)} over`}`,
+    `Sales: *${formatMoney(r.sales.revenue, cur)}* from ${r.sales.count} invoice${r.sales.count === 1 ? "" : "s"}`,
+    `Gross profit: *${formatMoney(r.sales.grossProfit, cur)}*`,
+    ...(r.expenses.total ? [`Expenses: ${formatMoney(r.expenses.total, cur)}`] : []),
+    ...(r.sales.credit ? [`On credit: ${formatMoney(r.sales.credit, cur)}`] : []),
+    ...(r.paymentsReceived ? [`Payments received: ${formatMoney(r.paymentsReceived, cur)}`] : []),
+    `Cash-up: ${!cash ? "not done yet" : cash.difference === 0 ? "✅ balanced" : cash.difference < 0 ? `⚠️ ${formatMoney(-cash.difference, cur)} short` : `⬆️ ${formatMoney(cash.difference, cur)} over`}`,
     ...(top ? [`Best seller: ${top.name} (${top.qty})`] : []),
     `Orders waiting: ${orders.count ?? 0} · Low stock: ${low.count ?? 0} item${low.count === 1 ? "" : "s"}`,
   ].join("\n");

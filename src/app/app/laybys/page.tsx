@@ -1,15 +1,18 @@
 import { getSession, hasRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { fmtDate } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { ActionForm } from "@/components/action-form";
 import { Badge, buttonClass, Card, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { cancelLayby, collectLayby, payLayby } from "./actions";
+import { MethodOptions } from "@/components/method-options";
 
 export const metadata = { title: "Lay-byes · Morekisi" };
 
 export default async function LaybysPage({ searchParams }: { searchParams: Promise<{ done?: string }> }) {
   const { current } = await getSession();
+  const tz = current.timezone;
+  const cur = current.currency;
   const { done } = await searchParams;
   const { data: rows } = await adminClient()
     .from("laybys")
@@ -54,19 +57,14 @@ export default async function LaybysPage({ searchParams }: { searchParams: Promi
                   <div className="h-full rounded-full bg-emerald-600" style={{ width: `${pct}%` }} />
                 </div>
                 <p className="mt-1 text-sm tabular-nums">
-                  Paid {formatPula(paid)} of {formatPula(total)} · owing {formatPula(total - paid)} · due {fmtDate(`${l.due_date}T12:00:00Z`)}
+                  Paid {formatMoney(paid, cur)} of {formatMoney(total, cur)} · owing {formatMoney(total - paid, cur)} · due {fmtDate(`${l.due_date}T12:00:00Z`, false, tz)}
                 </p>
                 {l.status === "open" && (
                   <ActionForm action={payLayby} submitLabel="Record payment" variant="secondary" className="mt-3 flex flex-wrap items-end gap-2">
                     <input type="hidden" name="id" value={l.id} />
                     <Input name="amount" inputMode="decimal" placeholder="Amount" className="w-28" required />
                     <Select name="method" defaultValue="cash" className="w-40">
-                      <option value="cash">Cash</option>
-                      <option value="card">Card</option>
-                      <option value="orange_money">Orange Money</option>
-                      <option value="myzaka">MyZaka</option>
-                      <option value="smega">Smega</option>
-                      <option value="eft">EFT</option>
+                      <MethodOptions country={current.country} />
                     </Select>
                   </ActionForm>
                 )}

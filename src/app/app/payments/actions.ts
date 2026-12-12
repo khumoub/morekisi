@@ -1,15 +1,15 @@
 "use server";
+import { moneyMethods } from "@/lib/countries";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
 import { notifyProofCustomer } from "@/lib/payments/proof-service";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
-const METHODS = ["orange_money", "myzaka", "smega", "eft", "card", "cash"] as const;
 const KINDS = ["balance", "order", "layby", "booking", "job", "contribution", "group_loan"] as const;
 
 async function ownProof(id: string) {
@@ -30,10 +30,10 @@ async function finish(businessId: string, proofId: string, done: "received" | "r
 export async function confirmProof(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const own = await ownProof(str(form, "id"));
   if (!own) return { error: "Payment not found." };
-  const amount = parsePula(str(form, "amount"));
+  const amount = parseMoney(str(form, "amount"), own.current.currency);
   if (!amount || amount <= 0) return { error: "Enter the amount you received, e.g. 350." };
-  const method = str(form, "method") as (typeof METHODS)[number];
-  if (!METHODS.includes(method)) return { error: "Choose how it was paid." };
+  const method = str(form, "method");
+  if (!(moneyMethods(own.current.country) as string[]).includes(method)) return { error: "Choose how it was paid." };
   const [kind, targetId] = str(form, "for").split(":") as [(typeof KINDS)[number], string | undefined];
   if (!KINDS.includes(kind)) return { error: "Choose what it pays for." };
   const { error } = await adminClient().rpc("confirm_payment_proof", {

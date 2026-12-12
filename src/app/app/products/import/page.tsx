@@ -5,11 +5,11 @@ import { Importer } from "./importer";
 export const metadata = { title: "Import products · Morekisi" };
 
 export default async function ImportPage() {
-  await requireRole("manager");
+  const { current } = await requireRole("manager");
   return (
     <>
       <PageHeader title="Import products" description="Bring in your whole product list at once from a spreadsheet." />
-      <Importer />
+      <Importer currency={current.currency} />
     </>
   );
 }

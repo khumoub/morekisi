@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getSession } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { Badge, buttonClass, Card, Input, PageHeader } from "@/components/ui";
 import { JOB_STATUS } from "./status";
 
@@ -27,6 +27,7 @@ interface Row {
 
 export default async function JobsPage({ searchParams }: { searchParams: Promise<{ show?: string; q?: string }> }) {
   const { current } = await getSession();
+  const cur = current.currency;
   const { show = "open", q = "" } = await searchParams;
   const filter = FILTERS.find((f) => f[0] === show) ?? FILTERS[0];
   const db = await userClient();
@@ -107,7 +108,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="tabular-nums">{formatPula(totalOf.get(j.id) ?? 0)}</span>
+                      <span className="tabular-nums">{formatMoney(totalOf.get(j.id) ?? 0, cur)}</span>
                       <Badge tone={JOB_STATUS[j.status].tone}>{JOB_STATUS[j.status].label}</Badge>
                     </div>
                   </div>

@@ -1,8 +1,9 @@
 "use client";
+import type { Currency } from "@/lib/countries";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { BotMessage, formatText } from "@/components/wa-message";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { listConversations, loadThread, sendReply, setMode, type InboxConversation, type InboxThread } from "./actions";
 
 const CHANNEL_BADGE: Record<InboxConversation["channel"], { label: string; className: string } | null> = {
@@ -22,16 +23,16 @@ function ChannelBadge({ channel }: { channel: InboxConversation["channel"] }) {
   return b ? <span className={`rounded-full px-1.5 text-[10px] font-medium ${b.className}`}>{b.label}</span> : null;
 }
 
-const when = (iso: string) => {
+const when = (iso: string, timeZone: string) => {
   const d = new Date(iso);
   const today = new Date().toDateString() === d.toDateString();
   return d.toLocaleString("en-GB", {
-    timeZone: "Africa/Gaborone",
+    timeZone,
     ...(today ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "short" }),
   });
 };
 
-export function Inbox({ initial, initialId }: { initial: InboxConversation[]; initialId: string | null }) {
+export function Inbox({ initial, initialId, currency: cur, timezone }: { initial: InboxConversation[]; initialId: string | null; currency: Currency; timezone: string }) {
   const [filter, setFilter] = useState<"all" | "waiting">("all");
   const [list, setList] = useState(initial);
   const [openId, setOpenId] = useState<string | null>(initialId ?? initial[0]?.id ?? null);
@@ -93,7 +94,7 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
               >
                 <span className="flex items-center justify-between gap-2">
                   <span className={`truncate ${x.unread ? "font-semibold" : ""}`}>{x.name}</span>
-                  <span className="shrink-0 text-xs text-neutral-400">{when(x.updatedAt)}</span>
+                  <span className="shrink-0 text-xs text-neutral-400">{when(x.updatedAt, timezone)}</span>
                 </span>
                 <span className="mt-0.5 flex items-center justify-between gap-2">
                   <span className="truncate text-xs text-neutral-500">{x.lastText}</span>
@@ -149,7 +150,7 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
                   <div key={m.id} className="flex flex-col items-end">
                     <BotMessage m={m} disabled outgoing />
                     <span className="mt-0.5 text-[10px] text-neutral-500">
-                      {m.sentBy ? `${m.sentBy}` : "bot"} · {when(m.at)}
+                      {m.sentBy ? `${m.sentBy}` : "bot"} · {when(m.at, timezone)}
                     </span>
                   </div>
                 ),
@@ -189,7 +190,7 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
             <p className="font-medium">{c.name}</p>
             <p className="text-neutral-500">{c.handle}</p>
             <p className="mt-4 text-xs uppercase text-neutral-500">Owes</p>
-            <p className="text-lg font-semibold">{formatPula(Math.max(thread.customer.balance, 0))}</p>
+            <p className="text-lg font-semibold">{formatMoney(Math.max(thread.customer.balance, 0), cur)}</p>
             <p className="mt-4 text-xs uppercase text-neutral-500">Open orders</p>
             {thread.customer.openOrders.length === 0 ? (
               <p className="text-neutral-500">None</p>
@@ -200,7 +201,7 @@ export function Inbox({ initial, initialId }: { initial: InboxConversation[]; in
                     <Link href="/app/orders" className="underline">
                       {o.orderNo}
                     </Link>{" "}
-                    · {formatPula(o.total)} · {o.status.replace(/_/g, " ")}
+                    · {formatMoney(o.total, cur)} · {o.status.replace(/_/g, " ")}
                   </li>
                 ))}
               </ul>

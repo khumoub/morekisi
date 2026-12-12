@@ -7,7 +7,7 @@ import { allowanceState, estimateMetaCost, sentTotal } from "@/lib/billing/messa
 import { orangeMoneySettings } from "@/lib/payments/orange-money";
 import { PlanCards } from "@/components/plan-cards";
 import { Badge, buttonClass, Card, Field, Input, Notice, PageHeader } from "@/components/ui";
-import { formatPula } from "@/lib/money";
+import { formatBwp } from "@/lib/money";
 import { switchBusiness, signOut } from "@/app/app/actions";
 import { choosePlan, claimPayment, payWithOrangeMoney } from "./actions";
 
@@ -133,7 +133,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
               )}
               <div className="flex justify-between">
                 <dt className="text-neutral-500">Price</dt>
-                <dd>{plan.priceThebe ? `${formatPula(plan.priceThebe)} / month` : "Free"}</dd>
+                <dd>{plan.priceThebe ? `${formatBwp(plan.priceThebe)} / month` : "Free"}</dd>
               </div>
             </dl>
           </Card>
@@ -180,7 +180,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                       <td className="py-1.5">{l.label}</td>
                       <td className="py-1.5 text-right">{l.count.toLocaleString("en-BW")}</td>
                       <td className="py-1.5 text-right">{l.billable.toLocaleString("en-BW")}</td>
-                      <td className="py-1.5 text-right">{formatPula(Math.round(l.usd * pricing.usdToBwp * 100))}</td>
+                      <td className="py-1.5 text-right">{formatBwp(Math.round(l.usd * pricing.usdToBwp * 100))}</td>
                     </tr>
                   ))}
                   <tr className="border-t border-neutral-200 font-semibold dark:border-neutral-700">
@@ -188,7 +188,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                       Total
                     </td>
                     <td className="py-1.5 text-right">
-                      {formatPula(cost.thebe)} <span className="font-normal text-neutral-500">(${cost.usd.toFixed(2)})</span>
+                      {formatBwp(cost.thebe)} <span className="font-normal text-neutral-500">(${cost.usd.toFixed(2)})</span>
                     </td>
                   </tr>
                 </tbody>
@@ -226,7 +226,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             <form action={payWithOrangeMoney} className="mt-3 flex flex-wrap gap-2">
               {[1, 3, 6, 12].map((m) => (
                 <button key={m} name="months" value={m} className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600">
-                  {m} month{m === 1 ? "" : "s"} · {formatPula(plan.priceThebe * m)}
+                  {m} month{m === 1 ? "" : "s"} · {formatBwp(plan.priceThebe * m)}
                 </button>
               ))}
             </form>
@@ -237,7 +237,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             <Card>
               <h2 className="mb-2 font-semibold">How to pay</h2>
               <p className="mb-2 text-sm text-neutral-600 dark:text-neutral-400">
-                Pay {formatPula(plan.priceThebe)} per month ({plan.name}). Use <strong>{current.businessName}</strong> as the reference.
+                Pay {formatBwp(plan.priceThebe)} per month ({plan.name}). Use <strong>{current.businessName}</strong> as the reference.
               </p>
               <pre className="whitespace-pre-wrap rounded-lg bg-neutral-100 p-3 font-sans text-sm dark:bg-neutral-800">{billingDetails()}</pre>
             </Card>
@@ -267,7 +267,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                     <td className="py-2 pr-3 text-neutral-500">{date(e.created_at)}</td>
                     <td className="py-2 pr-3">{EVENT_LABEL[e.kind] ?? e.kind}</td>
                     <td className="py-2 pr-3">
-                      {e.amount ? formatPula(e.amount) : ""}
+                      {e.amount ? formatBwp(e.amount) : ""}
                       {e.months ? ` · ${e.months} month${e.months > 1 ? "s" : ""}` : ""}
                     </td>
                     <td className="py-2 text-neutral-500">{e.detail}</td>

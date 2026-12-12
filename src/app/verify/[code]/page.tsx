@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { adminClient } from "@/lib/db/server";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import { currencyByCode } from "@/lib/countries";
 import { monthLabel, type VerificationFigures } from "@/lib/reports/lender";
 
 export const metadata: Metadata = { title: "Verify a report · Morekisi", robots: { index: false, follow: false } };
@@ -15,7 +16,9 @@ export default async function VerifyPage({ params }: { params: Promise<{ code: s
   const { data: r } = /^MK-[2-9A-Z]{10}$/.test(code)
     ? await adminClient().from("business_reports").select("code, period_from, period_to, figures, created_at, revoked_at").eq("code", code).maybeSingle()
     : { data: null };
-  const f = r?.figures as (VerificationFigures & { business: string; generatedAt: string }) | undefined;
+  const f = r?.figures as (VerificationFigures & { business: string; generatedAt: string; currency?: string }) | undefined;
+  // reports made before country packs were all in Pula
+  const cur = currencyByCode(f?.currency);
   const lastDay = r ? new Date(Date.parse(`${r.period_to}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : "";
   const d = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
@@ -40,14 +43,14 @@ export default async function VerifyPage({ params }: { params: Promise<{ code: s
           </p>
           <dl className="mt-6 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             {[
-              ["Sales", formatPula(f.revenue)],
-              ["Gross profit", formatPula(f.grossProfit)],
-              ["Expenses", formatPula(f.expenses)],
-              ["Net profit", formatPula(f.netProfit)],
-              ["Average monthly sales", f.avgMonthlyRevenue === null ? "—" : formatPula(f.avgMonthlyRevenue)],
+              ["Sales", formatMoney(f.revenue, cur)],
+              ["Gross profit", formatMoney(f.grossProfit, cur)],
+              ["Expenses", formatMoney(f.expenses, cur)],
+              ["Net profit", formatMoney(f.netProfit, cur)],
+              ["Average monthly sales", f.avgMonthlyRevenue === null ? "—" : formatMoney(f.avgMonthlyRevenue, cur)],
               ["Complete months recorded", String(f.monthsRecorded)],
-              ["Owed by customers", formatPula(f.debtors)],
-              ["Stock at cost", formatPula(f.stockValue)],
+              ["Owed by customers", formatMoney(f.debtors, cur)],
+              ["Stock at cost", formatMoney(f.stockValue, cur)],
             ].map(([k, v]) => (
               <div key={k} className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
                 <dt className="text-neutral-500">{k}</dt>
@@ -70,8 +73,8 @@ export default async function VerifyPage({ params }: { params: Promise<{ code: s
                     {monthLabel(m.month)}
                     {m.partial && " (part)"}
                   </td>
-                  <td className="py-2 text-right tabular-nums">{formatPula(m.revenue)}</td>
-                  <td className="py-2 text-right tabular-nums">{formatPula(m.netProfit)}</td>
+                  <td className="py-2 text-right tabular-nums">{formatMoney(m.revenue, cur)}</td>
+                  <td className="py-2 text-right tabular-nums">{formatMoney(m.netProfit, cur)}</td>
                 </tr>
               ))}
             </tbody>

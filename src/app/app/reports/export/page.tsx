@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { EXPORTS, vatSummary } from "@/lib/reports/export";
 import { buttonClass, Card, Field, Input, PageHeader } from "@/components/ui";
 
@@ -11,9 +11,10 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export default async function ExportPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string }> }) {
   const { current } = await requireRole("manager");
+  const cur = current.currency;
   const sp = await searchParams;
   const { data: b } = await adminClient().from("businesses").select("timezone, vat_registered").eq("id", current.businessId).single();
-  const tz = b?.timezone ?? "Africa/Gaborone";
+  const tz = b?.timezone ?? current.timezone;
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
   // Default: last full month
   const [y, m] = today.split("-").map(Number);
@@ -62,7 +63,7 @@ export default async function ExportPage({ searchParams }: { searchParams: Promi
             ))}
           </ul>
           <p className="mt-4 text-xs text-neutral-500">
-            Amounts are in Pula with two decimals. Voided invoices and expenses are included and marked, so numbering has no gaps.
+            Amounts are in {current.currency.name} with two decimals. Voided invoices and expenses are included and marked, so numbering has no gaps.
           </p>
         </Card>
 
@@ -73,23 +74,23 @@ export default async function ExportPage({ searchParams }: { searchParams: Promi
             <tbody className="tabular-nums">
               <tr>
                 <td className="py-1">Sales excl. VAT</td>
-                <td className="py-1 text-right">{formatPula(vat.salesExcl)}</td>
+                <td className="py-1 text-right">{formatMoney(vat.salesExcl, cur)}</td>
               </tr>
               <tr>
                 <td className="py-1">Output VAT (on sales)</td>
-                <td className="py-1 text-right">{formatPula(vat.outputVat)}</td>
+                <td className="py-1 text-right">{formatMoney(vat.outputVat, cur)}</td>
               </tr>
               <tr>
                 <td className="py-1">Expenses excl. VAT</td>
-                <td className="py-1 text-right">{formatPula(vat.expensesExcl)}</td>
+                <td className="py-1 text-right">{formatMoney(vat.expensesExcl, cur)}</td>
               </tr>
               <tr>
                 <td className="py-1">Input VAT (on expense slips)</td>
-                <td className="py-1 text-right">−{formatPula(vat.inputVat)}</td>
+                <td className="py-1 text-right">−{formatMoney(vat.inputVat, cur)}</td>
               </tr>
               <tr className="border-t border-neutral-200 font-semibold dark:border-neutral-800">
                 <td className="py-2">{vat.payable >= 0 ? "VAT payable" : "VAT refundable"}</td>
-                <td className="py-2 text-right">{formatPula(Math.abs(vat.payable))}</td>
+                <td className="py-2 text-right">{formatMoney(Math.abs(vat.payable), cur)}</td>
               </tr>
             </tbody>
           </table>

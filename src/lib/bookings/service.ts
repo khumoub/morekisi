@@ -4,9 +4,10 @@ import { accessFor, type SubscriptionStatus } from "@/lib/billing/access";
 import { BOOKING_SELECT, toBooking } from "@/lib/db/supabase-repo";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
 import { simulatorEnabled } from "@/lib/simulator";
+import { currencyOf } from "@/lib/countries";
 import { bookingNotice, reminderDue, type BookingNotice } from "./notify";
 
-const opts = () => ({ template: process.env.WHATSAPP_BOOKING_TEMPLATE, free: simulatorEnabled() });
+const opts = (countryCode: string | null) => ({ template: process.env.WHATSAPP_BOOKING_TEMPLATE, free: simulatorEnabled(), currency: currencyOf(countryCode) });
 
 async function lastInbound(businessId: string, waId: string): Promise<string | null> {
   const { data } = await adminClient().from("conversations").select("last_inbound_at").eq("business_id", businessId).eq("wa_id", waId).maybeSingle();
@@ -18,12 +19,12 @@ export async function notifyBookingCustomer(businessId: string, bookingId: strin
   const db = adminClient();
   const [{ data: row }, { data: biz }] = await Promise.all([
     db.from("bookings").select(BOOKING_SELECT).eq("business_id", businessId).eq("id", bookingId).maybeSingle(),
-    db.from("businesses").select("name, timezone").eq("id", businessId).single(),
+    db.from("businesses").select("name, timezone, country").eq("id", businessId).single(),
   ]);
   if (!row || !biz) return false;
   const b = toBooking(row as Record<string, unknown>);
   if (!b.customerWaId) return false;
-  const msg = bookingNotice(kind, b, biz.name, biz.timezone, await lastInbound(businessId, b.customerWaId), now, opts());
+  const msg = bookingNotice(kind, b, biz.name, biz.timezone, await lastInbound(businessId, b.customerWaId), now, opts(biz.country));
   if (!msg) return false;
   const contacts = await businessContacts(businessId);
   return contacts.sendTo(b.customerWaId, msg);
@@ -46,7 +47,7 @@ export async function sendBookingReminders(now = new Date()) {
   if (!rows?.length) return result;
 
   const ids = [...new Set(rows.map((r) => r.business_id as string))];
-  const { data: shops } = await db.from("businesses").select("id, name, timezone, plan, status, trial_ends_at, paid_until").in("id", ids);
+  const { data: shops } = await db.from("businesses").select("id, name, timezone, country, plan, status, trial_ends_at, paid_until").in("id", ids);
   const shopById = new Map((shops ?? []).map((s) => [s.id, s]));
   const contacts = new Map<string, Awaited<ReturnType<typeof businessContacts>>>();
 
@@ -60,7 +61,7 @@ export async function sendBookingReminders(now = new Date()) {
       : reminderDue({ startsAt: b.startsAt, createdAt: r.created_at as string, remindedDayAt: r.reminded_day_at as string | null, remindedSoonAt: r.reminded_soon_at as string | null }, now, shop.timezone);
     if (!kind) continue;
     const column = kind === "released" ? "released_notified_at" : kind === "day" ? "reminded_day_at" : "reminded_soon_at";
-    const msg = b.customerWaId ? bookingNotice(kind, b, shop.name, shop.timezone, await lastInbound(shop.id, b.customerWaId), now, opts()) : null;
+    const msg = b.customerWaId ? bookingNotice(kind, b, shop.name, shop.timezone, await lastInbound(shop.id, b.customerWaId), now, opts(shop.country)) : null;
     let sent = false;
     if (msg && b.customerWaId) {
       if (!contacts.has(shop.id)) contacts.set(shop.id, await businessContacts(shop.id));

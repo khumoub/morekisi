@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { monthLabel } from "@/lib/reports/lender";
 import { lenderReport, verifyUrl } from "@/lib/reports/lender-data";
 import { Badge, buttonClass, Card, PageHeader } from "@/components/ui";
@@ -23,6 +23,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 export default async function LenderPage({ searchParams }: { searchParams: Promise<{ months?: string }> }) {
   const { current } = await requireRole("owner");
+  const cur = current.currency;
   const months = (await searchParams).months === "6" ? 6 : 12;
   const db = await userClient();
   const [report, { data: shared }] = await Promise.all([
@@ -35,7 +36,7 @@ export default async function LenderPage({ searchParams }: { searchParams: Promi
     <>
       <PageHeader
         title="Report for a loan"
-        description="A business performance report for a bank, microlender or CEDA: your sales, profit, expenses, money in and out, customers and debtors, month by month."
+        description={`A business performance report for a bank, microlender${current.country.code === "BW" ? " or CEDA" : " or development fund"}: your sales, profit, expenses, money in and out, customers and debtors, month by month.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {[12, 6].map((m) => (
@@ -52,9 +53,9 @@ export default async function LenderPage({ searchParams }: { searchParams: Promi
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Average monthly sales" value={x.avgMonthlyRevenue === null ? "—" : formatPula(x.avgMonthlyRevenue)} note={x.growthPct === null ? "Growth shows after 6 months of records" : `${x.growthPct >= 0 ? "+" : ""}${x.growthPct}% in the last 3 months`} />
-        <Stat label="Gross margin" value={pct(x.grossMarginPct)} note={`Gross profit ${formatPula(x.totals.grossProfit)}`} />
-        <Stat label="Net profit" value={formatPula(x.totals.netProfit)} note={`${pct(x.netMarginPct)} of sales · ${x.lossMonths} loss month${x.lossMonths === 1 ? "" : "s"}`} />
+        <Stat label="Average monthly sales" value={x.avgMonthlyRevenue === null ? "—" : formatMoney(x.avgMonthlyRevenue, cur)} note={x.growthPct === null ? "Growth shows after 6 months of records" : `${x.growthPct >= 0 ? "+" : ""}${x.growthPct}% in the last 3 months`} />
+        <Stat label="Gross margin" value={pct(x.grossMarginPct)} note={`Gross profit ${formatMoney(x.totals.grossProfit, cur)}`} />
+        <Stat label="Net profit" value={formatMoney(x.totals.netProfit, cur)} note={`${pct(x.netMarginPct)} of sales · ${x.lossMonths} loss month${x.lossMonths === 1 ? "" : "s"}`} />
         <Stat label="Paid by card, mobile money or bank" value={pct(x.traceablePct)} note="Lenders can check these against statements" />
       </div>
 
@@ -81,12 +82,12 @@ export default async function LenderPage({ searchParams }: { searchParams: Promi
                 </td>
                 {m.recorded ? (
                   <>
-                    <td className="py-2 text-right tabular-nums">{formatPula(m.revenue)}</td>
-                    <td className="py-2 text-right tabular-nums">{formatPula(m.grossProfit)}</td>
-                    <td className="py-2 text-right tabular-nums">{formatPula(m.expenses)}</td>
-                    <td className={`py-2 text-right tabular-nums ${m.netProfit < 0 ? "text-red-700" : ""}`}>{formatPula(m.netProfit)}</td>
-                    <td className="py-2 text-right tabular-nums">{formatPula(m.moneyIn)}</td>
-                    <td className="py-2 text-right tabular-nums">{formatPula(m.moneyOut)}</td>
+                    <td className="py-2 text-right tabular-nums">{formatMoney(m.revenue, cur)}</td>
+                    <td className="py-2 text-right tabular-nums">{formatMoney(m.grossProfit, cur)}</td>
+                    <td className="py-2 text-right tabular-nums">{formatMoney(m.expenses, cur)}</td>
+                    <td className={`py-2 text-right tabular-nums ${m.netProfit < 0 ? "text-red-700" : ""}`}>{formatMoney(m.netProfit, cur)}</td>
+                    <td className="py-2 text-right tabular-nums">{formatMoney(m.moneyIn, cur)}</td>
+                    <td className="py-2 text-right tabular-nums">{formatMoney(m.moneyOut, cur)}</td>
                   </>
                 ) : (
                   <td colSpan={6} className="py-2 text-right text-neutral-400">

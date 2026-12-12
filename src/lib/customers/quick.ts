@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { toE164, toWaId } from "@/lib/phone";
+import { COUNTRIES, type Country } from "@/lib/countries";
 
 /**
  * The customer a staff member typed in (name and/or phone) on a quick form like a walk-in booking
@@ -11,10 +12,11 @@ export async function findOrCreateCustomer(
   businessId: string,
   rawName: string,
   rawPhone: string,
+  country: Country = COUNTRIES.BW,
 ): Promise<{ id: string; phone: string | null } | { error: string }> {
   const name = rawName.trim().slice(0, 120);
-  const phone = rawPhone.trim() ? toE164(rawPhone) : null;
-  if (rawPhone.trim() && !phone) return { error: `"${rawPhone.trim()}" is not a phone number. Use e.g. 71 234 567.` };
+  const phone = rawPhone.trim() ? toE164(rawPhone, country) : null;
+  if (rawPhone.trim() && !phone) return { error: `"${rawPhone.trim()}" is not a phone number. Use e.g. ${country.examplePhone}.` };
   if (!name && !phone) return { error: "Enter the customer's name or phone number." };
 
   let found: { id: string } | null = null;

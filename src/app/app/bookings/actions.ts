@@ -1,4 +1,5 @@
 "use server";
+import { ALL_SALE_METHODS } from "@/lib/countries";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
@@ -10,7 +11,7 @@ import { notifyBookingCustomer } from "@/lib/bookings/service";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
-const METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "eft", "credit"] as const;
+const METHODS = ALL_SALE_METHODS;
 
 function friendly(message: string) {
   if (/slot_taken|bookings_no_overlap/.test(message)) return "That person already has a booking at that time. Choose another time or person.";
@@ -33,7 +34,7 @@ export async function newBooking(_prev: ActionResult, form: FormData): Promise<A
   if (!serviceId) return { error: "Choose a service." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return { error: "Choose the day and time." };
 
-  const customer = await findOrCreateCustomer(db, biz, str(form, "customer_name"), str(form, "customer_phone"));
+  const customer = await findOrCreateCustomer(db, biz, str(form, "customer_name"), str(form, "customer_phone"), current.country);
   if ("error" in customer) return { error: customer.error };
   const phone = customer.phone;
 
@@ -43,7 +44,7 @@ export async function newBooking(_prev: ActionResult, form: FormData): Promise<A
     p_customer: customer.id,
     p_service: serviceId,
     p_staff: staffId,
-    p_starts_at: zonedTime(date, time, b?.timezone ?? "Africa/Gaborone").toISOString(),
+    p_starts_at: zonedTime(date, time, b?.timezone ?? current.timezone).toISOString(),
     p_source: "dashboard",
     p_notes: str(form, "notes") || null,
     p_user: current.userId,

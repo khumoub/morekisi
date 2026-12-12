@@ -7,6 +7,7 @@ import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import type { Earlier, PaymentTarget } from "@/lib/payments/proof-match";
 import type { BookingInfo, BusinessType, Conversation, JobInfo, ProofInfo, ConversationState, LaybyInfo, OrderInfo, Party, ProductMatch, Repo, Role } from "@/lib/engine/types";
 import { localDate, normaliseHours } from "@/lib/bookings/slots";
+import { country } from "@/lib/countries";
 import { GROUP_RULE_COLS, toPosition, toRules, type Rate } from "@/lib/groups/rows";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 import { getGateway } from "@/lib/payments/gateway";
@@ -200,7 +201,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
       const { data, error } = await db
         .from("wa_accounts")
         .select(
-          "phone_number_id, token_secret_id, checkout_flow_id, businesses(id, name, welcome_message, business_type, plan, status, trial_ends_at, paid_until, plans(ai_calls))",
+          "phone_number_id, token_secret_id, checkout_flow_id, businesses(id, name, welcome_message, business_type, country, plan, status, trial_ends_at, paid_until, plans(ai_calls))",
         )
         .eq("phone_number_id", phoneNumberId)
         .eq("active", true)
@@ -212,6 +213,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
         name: string;
         welcome_message: string | null;
         business_type: BusinessType;
+        country: string;
         plan: string;
         status: SubscriptionStatus;
         trial_ends_at: string;
@@ -240,6 +242,7 @@ export function supabaseRepo(db: SupabaseClient): Repo {
           aiAllowed: aiAllowed(used, aiLimit),
           checkoutFlowId: (data.checkout_flow_id as string | null) ?? null,
           businessType: b.business_type,
+          country: country(b.country),
         },
         account: { phoneNumberId: data.phone_number_id, tokenSecretId: data.token_secret_id },
       };

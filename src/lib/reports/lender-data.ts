@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { adminClient } from "@/lib/db/server";
 import { localDate } from "@/lib/office/flows";
 import { debtorAgeing } from "./data";
+import { country, currencyOf, type Country } from "@/lib/countries";
 import { summariseLender, verificationFigures, type LenderSummary, type MonthRow } from "./lender";
 
 /**
@@ -20,6 +21,7 @@ export interface LenderBusiness {
   businessType: string;
   staff: number;
   usingMorekisiSince: string;
+  country: Country;
 }
 
 export interface LenderReport {
@@ -39,7 +41,7 @@ export async function lenderReport(businessId: string, monthsBack: number, now =
   const db = adminClient();
   const { data: b, error } = await db
     .from("businesses")
-    .select("name, trading_name, address, phone, email, vat_registered, vat_number, timezone, business_type, created_at")
+    .select("name, trading_name, address, phone, email, vat_registered, vat_number, timezone, business_type, created_at, country")
     .eq("id", businessId)
     .single();
   if (error) throw new Error(error.message);
@@ -85,6 +87,7 @@ export async function lenderReport(businessId: string, monthsBack: number, now =
 
   const summary = summariseLender({
     businessName: b.name,
+    currency: currencyOf(b.country),
     months,
     lastIsPartial: true,
     vatRegistered: b.vat_registered,
@@ -113,6 +116,7 @@ export async function lenderReport(businessId: string, monthsBack: number, now =
       businessType: b.business_type,
       staff: staff.count ?? 0,
       usingMorekisiSince: localDate(new Date(b.created_at), tz),
+      country: country(b.country),
     },
     summary,
     from,
@@ -139,7 +143,7 @@ export async function recordLenderReport(businessId: string, userId: string, rep
       kind: "lender",
       period_from: report.from,
       period_to: report.to,
-      figures: { business: report.business.name, generatedAt: report.generatedAt, ...verificationFigures(report.summary) },
+      figures: { business: report.business.name, generatedAt: report.generatedAt, currency: report.business.country.currency.code, ...verificationFigures(report.summary) },
       created_by: userId,
     });
     if (!error) return code;

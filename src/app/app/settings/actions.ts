@@ -7,8 +7,9 @@ import { requireRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { parseDeliveryAreas } from "@/lib/delivery-areas";
 import { parseHoursText } from "@/lib/bookings/slots";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
 import { toE164 } from "@/lib/phone";
+import { COUNTRY_CODES, country } from "@/lib/countries";
 import { publishCheckoutFlow } from "@/lib/whatsapp/flows";
 import { tokenFor } from "@/lib/whatsapp/tokens";
 import type { ActionResult } from "@/components/action-form";
@@ -17,8 +18,22 @@ const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 const roles = ["owner", "manager", "staff", "driver"] as const;
 
 // ───────────────────────── Shop settings ─────────────────────────
+
+/** Moves the business to another country (currency, time zone, VAT rate): only before any money is recorded. */
+export async function changeCountry(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const { current } = await requireRole("owner");
+  const code = str(form, "country");
+  if (!(COUNTRY_CODES as string[]).includes(code)) return { error: "Choose a country." };
+  if (code === current.country.code) return { success: `Already set to ${current.country.name}.` };
+  const { error } = await adminClient().rpc("set_business_country", { p_business: current.businessId, p_country: code });
+  if (error) return { error: error.message.charAt(0).toUpperCase() + error.message.slice(1) + "." };
+  revalidatePath("/app", "layout");
+  const c = country(code);
+  return { success: `Country changed to ${c.name}: prices in ${c.currency.name}, VAT ${c.vatBp / 100}%, time zone ${c.timezone}.` };
+}
 export async function saveSettings(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("owner");
+  const cur = current.currency;
   const name = str(form, "name");
   if (name.length < 2) return { error: "Enter the shop's name." };
 
@@ -26,19 +41,22 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
   const vatNumber = str(form, "vat_number");
   if (vatRegistered && !vatNumber) return { error: "Enter your VAT number, or untick “VAT registered”." };
 
-  const { areas, errors } = parseDeliveryAreas(str(form, "delivery_areas"));
+  const vatRate = Number(str(form, "vat_rate").replace("%", "") || String(current.country.vatBp / 100));
+  if (!Number.isFinite(vatRate) || vatRate < 0 || vatRate > 30) return { error: "VAT rate must be between 0 and 30%." };
+
+  const { areas, errors } = parseDeliveryAreas(str(form, "delivery_areas"), cur);
   if (errors.length) return { error: `Delivery areas: ${errors[0]}` };
 
-  const creditLimit = parsePula(str(form, "credit_approval_limit") || "0");
+  const creditLimit = parseMoney(str(form, "credit_approval_limit") || "0", cur);
   if (creditLimit === null) return { error: "Credit approval limit must be an amount." };
 
   const time = str(form, "daily_report_time") || "18:00";
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { error: "Evening summary time must look like 18:00." };
 
   const perTen = Number(str(form, "loyalty_points_per_10") || "1");
-  const pointValue = parsePula(str(form, "loyalty_point_value") || "0.10");
+  const pointValue = parseMoney(str(form, "loyalty_point_value") || "0.10", cur);
   const minRedeem = Number(str(form, "loyalty_min_redeem") || "100");
-  if (!Number.isFinite(perTen) || perTen < 0 || perTen > 100) return { error: "Loyalty: points per P10 must be between 0 and 100." };
+  if (!Number.isFinite(perTen) || perTen < 0 || perTen > 100) return { error: `Loyalty: points per ${cur.symbol}10 must be between 0 and 100.` };
   if (pointValue === null) return { error: "Loyalty: the value of a point must be an amount, like 0.10." };
   if (!Number.isInteger(minRedeem) || minRedeem < 1) return { error: "Loyalty: the minimum to redeem must be a whole number of points." };
 
@@ -73,6 +91,7 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
       email: str(form, "email") || null,
       vat_registered: vatRegistered,
       vat_number: vatNumber || null,
+      vat_rate_bp: Math.round(vatRate * 100),
       prices_include_vat: form.get("prices_include_vat") === "on",
       invoice_footer: str(form, "invoice_footer") || null,
       payment_details: str(form, "payment_details").slice(0, 500) || null,
@@ -93,7 +112,7 @@ export async function saveSettings(_prev: ActionResult, form: FormData): Promise
 export async function addStaff(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("owner");
   const name = str(form, "name");
-  const phone = toE164(str(form, "phone"));
+  const phone = toE164(str(form, "phone"), current.country);
   const role = str(form, "role") as (typeof roles)[number];
   if (name.length < 2) return { error: "Enter the person's name." };
   if (!phone) return { error: "Enter a valid phone number, e.g. 71 234 567." };
@@ -194,14 +213,14 @@ export async function connectWhatsApp(_prev: ActionResult, form: FormData): Prom
   const token = str(form, "access_token");
   if (!/^\d{6,20}$/.test(phoneNumberId)) return { error: "Phone number ID is the long number from Meta's WhatsApp → API setup page." };
   if (!/^\d{6,20}$/.test(wabaId)) return { error: "WhatsApp Business Account ID should be digits only." };
-  if (!toE164(displayPhone)) return { error: "Enter the shop's WhatsApp number, e.g. +267 71 234 567." };
+  if (!toE164(displayPhone, current.country)) return { error: `Enter the shop's WhatsApp number, e.g. +${current.country.dialCode} ${current.country.examplePhone.replace(/^0/, "")}.` };
 
   const db = await userClient();
   const { error } = await db.rpc("connect_wa_account", {
     p_business: current.businessId,
     p_phone_number_id: phoneNumberId,
     p_waba_id: wabaId,
-    p_display_phone: toE164(displayPhone),
+    p_display_phone: toE164(displayPhone, current.country),
     p_token: token || null,
   });
   if (error) return { error: error.message };
@@ -302,6 +321,7 @@ export async function disconnectSocial(): Promise<ActionResult> {
 // ───────────────────────── Orange Money (customers pay the shop) ─────────────────────────
 export async function connectOrangeMoney(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("owner");
+  if (current.country.code !== "BW") return { error: "Orange Money checkout is only available in Botswana." };
   const label = str(form, "label");
   const clientId = str(form, "client_id");
   const clientSecret = str(form, "client_secret");

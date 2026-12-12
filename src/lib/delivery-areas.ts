@@ -1,23 +1,26 @@
-import { parsePula } from "@/lib/money";
+import { currencyWords, parseMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 
 export interface DeliveryArea {
   name: string;
-  fee: number; // thebe
+  fee: number; // smallest currency unit
 }
 
 /** Owners type one area per line: "Tlokweng = 150", "Mogoditshane: P200", "Block 8 free". */
-export function parseDeliveryAreas(text: string): { areas: DeliveryArea[]; errors: string[] } {
+export function parseDeliveryAreas(text: string, cur: Currency): { areas: DeliveryArea[]; errors: string[] } {
+  const words = currencyWords(cur);
+  const pattern = new RegExp(`^(.+?)\\s*(?:[=:\\-–]\\s*|\\s+)(free|(?:${words})?\\s*[\\d.,]+(?:\\s*(?:${words}))?)$`, "i");
   const areas: DeliveryArea[] = [];
   const errors: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
-    const m = /^(.+?)\s*(?:[=:\-–]\s*|\s+)(free|p?\s*[\d.,]+(?:\s*pula)?)$/i.exec(line);
+    const m = pattern.exec(line);
     if (!m) {
       errors.push(`"${line}": write it like "Tlokweng = 150"`);
       continue;
     }
-    const fee = m[2].toLowerCase() === "free" ? 0 : parsePula(m[2]);
+    const fee = m[2].toLowerCase() === "free" ? 0 : parseMoney(m[2], cur);
     if (fee === null) {
       errors.push(`"${line}": "${m[2]}" is not a valid amount`);
       continue;

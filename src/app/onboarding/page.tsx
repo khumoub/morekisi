@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import { userClient } from "@/lib/db/user";
 import { ActionForm } from "@/components/action-form";
-import { Card, Field, Input } from "@/components/ui";
+import { Card, Field, Input, Select } from "@/components/ui";
+import { COUNTRIES, COUNTRY_CODES, countryOfPhone, DEFAULT_COUNTRY } from "@/lib/countries";
 import { createBusiness } from "./actions";
 
 export const metadata = { title: "Set up your shop · Morekisi" };
@@ -21,6 +22,8 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
     .eq("auth_user_id", user.id)
     .eq("active", true);
   if ((count ?? 0) > 0 && !another) redirect("/app"); // ?another=1: an owner opening a second business
+  // Most owners are in the country of their phone number
+  const guess = countryOfPhone(user.phone)?.code ?? DEFAULT_COUNTRY;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
@@ -56,6 +59,15 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
           </fieldset>
           <Field label="Your name">
             <Input name="owner_name" placeholder="Neo Molefe" required />
+          </Field>
+          <Field label="Country" hint="Sets your currency, mobile money, phone numbers and VAT rate. It can be changed until your first sale.">
+            <Select name="country" defaultValue={guess}>
+              {COUNTRY_CODES.map((code) => (
+                <option key={code} value={code}>
+                  {COUNTRIES[code].name} ({COUNTRIES[code].currency.symbol})
+                </option>
+              ))}
+            </Select>
           </Field>
         </ActionForm>
       </Card>

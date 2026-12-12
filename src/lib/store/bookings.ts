@@ -6,7 +6,9 @@
  * customers can never get the same slot. A service with a deposit is held for 2 hours while the
  * customer pays by link.
  */
-import { formatPula } from "@/lib/money";
+import { curOf } from "@/lib/engine/currency";
+import type { Currency } from "@/lib/countries";
+import { formatMoney } from "@/lib/money";
 import { dayLabel, daysWithSlots, freeSlots, localTime, slotIsFree } from "@/lib/bookings/slots";
 import { alertMessage } from "@/lib/engine/alerts";
 import type { BookingInfo, BookingSetup, BookingState, Context, Customer, ServiceInfo } from "@/lib/engine/types";
@@ -43,11 +45,11 @@ function when(iso: string, tz: string) {
 }
 
 /** One booking as text, for the customer. */
-export function bookingSummary(b: BookingInfo, tz: string): string {
+export function bookingSummary(b: BookingInfo, tz: string, cur: Currency): string {
   return [
     `📅 *${b.serviceName}* · ${b.bookingNo}`,
     when(b.startsAt, tz) + (b.staffName ? ` with ${b.staffName}` : ""),
-    b.status === "pending" ? `⏳ Waiting for the ${formatPula(b.deposit - b.depositPaid)} deposit` : "✅ Confirmed",
+    b.status === "pending" ? `⏳ Waiting for the ${formatMoney(b.deposit - b.depositPaid, cur)} deposit` : "✅ Confirmed",
   ].join("\n");
 }
 
@@ -81,7 +83,7 @@ export async function startBooking(ctx: Context, text?: string): Promise<void> {
     type: "list",
     body: setup.services.length > 10 ? `What would you like to book?\n\nShowing 10 of ${setup.services.length}. Type “book” and the service name to find others.` : "What would you like to book?",
     button: "Choose service",
-    sections: [{ rows: shown.map((s) => ({ id: BK.service(s.id), title: s.name, description: `${formatPula(s.price)} · ${minutesLabel(s.minutes)}${s.deposit ? ` · deposit ${formatPula(s.deposit)}` : ""}` })) }],
+    sections: [{ rows: shown.map((s) => ({ id: BK.service(s.id), title: s.name, description: `${formatMoney(s.price, curOf(ctx))} · ${minutesLabel(s.minutes)}${s.deposit ? ` · deposit ${formatMoney(s.deposit, curOf(ctx))}` : ""}` })) }],
   });
 }
 
@@ -120,7 +122,7 @@ async function showDays(ctx: Context, setup?: BookingSetup) {
   }
   await ctx.reply({
     type: "list",
-    body: `*${service.name}* (${minutesLabel(service.minutes)}, ${formatPula(service.price)}). Which day?`,
+    body: `*${service.name}* (${minutesLabel(service.minutes)}, ${formatMoney(service.price, curOf(ctx))}). Which day?`,
     button: "Choose day",
     sections: [{ rows: days.map((d) => ({ id: BK.day(d.date), title: dayLabel(d.date), description: `${d.count} time${d.count === 1 ? "" : "s"} free` })) }],
   });
@@ -173,7 +175,7 @@ async function pickTime(ctx: Context, iso: string) {
       "",
       `*${service.name}* (${minutesLabel(service.minutes)})`,
       `${when(iso, setup.rules.timezone)}${staffName ? ` with ${staffName}` : ""}`,
-      ...(st.rescheduleId ? [] : [`Price: ${formatPula(service.price)}`, ...(service.deposit ? [`Deposit to secure it: ${formatPula(service.deposit)} (pay by link, within 2 hours)`] : [])]),
+      ...(st.rescheduleId ? [] : [`Price: ${formatMoney(service.price, curOf(ctx))}`, ...(service.deposit ? [`Deposit to secure it: ${formatMoney(service.deposit, curOf(ctx))} (pay by link, within 2 hours)`] : [])]),
     ].join("\n"),
     buttons: [
       { id: BK.ok, title: st.rescheduleId ? "✅ Move it" : "✅ Book it" },
@@ -214,7 +216,7 @@ async function confirmBooking(ctx: Context, customer: Customer) {
       text: [
         `📅 *${b.serviceName}* is held for you, ${at} (${b.bookingNo}).`,
         "",
-        url ? `Please pay the *${formatPula(b.deposit)}* deposit within 2 hours to secure it:\n${url}` : `Please pay the *${formatPula(b.deposit)}* deposit within 2 hours to secure it. Our team will tell you how.`,
+        url ? `Please pay the *${formatMoney(b.deposit, curOf(ctx))}* deposit within 2 hours to secure it:\n${url}` : `Please pay the *${formatMoney(b.deposit, curOf(ctx))}* deposit within 2 hours to secure it. Our team will tell you how.`,
         "",
         "The deposit comes off the price on the day.",
       ].join("\n"),
@@ -225,7 +227,7 @@ async function confirmBooking(ctx: Context, customer: Customer) {
       text: `✅ Booked! *${b.serviceName}*, ${at} (${b.bookingNo}).\n\nWe'll remind you before. Type *my bookings* to change or cancel.`,
     });
   }
-  await alertBookingStaff(ctx, b, `📅 *New booking* ${b.bookingNo}: ${b.customerName}, ${b.serviceName}, ${at}.${b.status === "pending" ? ` Waiting for the ${formatPula(b.deposit)} deposit.` : ""}`);
+  await alertBookingStaff(ctx, b, `📅 *New booking* ${b.bookingNo}: ${b.customerName}, ${b.serviceName}, ${at}.${b.status === "pending" ? ` Waiting for the ${formatMoney(b.deposit, curOf(ctx))} deposit.` : ""}`);
 }
 
 export async function showMyBookings(ctx: Context, customer: Customer): Promise<void> {
@@ -238,7 +240,7 @@ export async function showMyBookings(ctx: Context, customer: Customer): Promise<
   if (list.length === 1) return showBooking(ctx, list[0], tz);
   await ctx.reply({
     type: "list",
-    body: `Your upcoming bookings:\n\n${list.map((b) => bookingSummary(b, tz)).join("\n\n")}`,
+    body: `Your upcoming bookings:\n\n${list.map((b) => bookingSummary(b, tz, curOf(ctx))).join("\n\n")}`,
     button: "Change one",
     sections: [{ rows: list.map((b) => ({ id: BK.view(b.id), title: `${b.serviceName}`.slice(0, 24), description: when(b.startsAt, tz) })) }],
   });
@@ -247,7 +249,7 @@ export async function showMyBookings(ctx: Context, customer: Customer): Promise<
 async function showBooking(ctx: Context, b: BookingInfo, tz: string) {
   await ctx.reply({
     type: "buttons",
-    body: bookingSummary(b, tz),
+    body: bookingSummary(b, tz, curOf(ctx)),
     buttons: [
       { id: BK.move(b.id), title: "🔁 Change time" },
       { id: BK.cancel(b.id), title: "❌ Cancel booking" },
@@ -313,7 +315,7 @@ export async function handleBookingTap(ctx: Context, customer: Customer, id: str
   } else if (action === "cancel") {
     await ctx.reply({
       type: "buttons",
-      body: `Cancel this booking?\n\n${bookingSummary(b, tz)}`,
+      body: `Cancel this booking?\n\n${bookingSummary(b, tz, curOf(ctx))}`,
       buttons: [
         { id: BK.cancelYes(b.id), title: "Yes, cancel it" },
         { id: BK.view(b.id), title: "No, keep it" },
@@ -323,7 +325,7 @@ export async function handleBookingTap(ctx: Context, customer: Customer, id: str
     await ctx.repo.cancelBooking(b.id, "cancelled by the customer");
     await ctx.reply({
       type: "text",
-      text: `✅ Your booking ${b.bookingNo} is cancelled.${b.depositPaid > 0 ? ` Your ${formatPula(b.depositPaid)} deposit stays on your account for next time.` : ""} Type *book* to make a new one.`,
+      text: `✅ Your booking ${b.bookingNo} is cancelled.${b.depositPaid > 0 ? ` Your ${formatMoney(b.depositPaid, curOf(ctx))} deposit stays on your account for next time.` : ""} Type *book* to make a new one.`,
     });
     await alertBookingStaff(ctx, b, `❌ *Booking cancelled* by the customer: ${b.bookingNo}, ${b.customerName}, ${b.serviceName}, ${when(b.startsAt, tz)}.`);
   }

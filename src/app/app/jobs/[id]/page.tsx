@@ -2,11 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Checkbox, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { addJobLine, jobStep, removeJobLine } from "../actions";
-import { JOB_STATUS, PAY_METHODS } from "../status";
+import { JOB_STATUS } from "../status";
+import { MethodOptions } from "@/components/method-options";
 
 export const metadata = { title: "Job · Morekisi" };
 
@@ -65,6 +66,7 @@ function Step({ id, step, label, variant = "secondary", notifyLabel }: { id: str
 
 export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ created?: string; done?: string; told?: string }> }) {
   const { current } = await getSession();
+  const cur = current.currency;
   const { id } = await params;
   const { created, done, told } = await searchParams;
   const db = await userClient();
@@ -129,9 +131,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                         <span className="ml-2 text-xs text-neutral-400">{l.kind}</span>
                       </td>
                       <td className="whitespace-nowrap py-2 pr-2 text-right tabular-nums text-neutral-500">
-                        {qty(Number(l.qty))} × {formatPula(Number(l.unit_price))}
+                        {qty(Number(l.qty))} × {formatMoney(Number(l.unit_price), cur)}
                       </td>
-                      <td className="whitespace-nowrap py-2 text-right tabular-nums">{formatPula(Math.round(Number(l.qty) * Number(l.unit_price)))}</td>
+                      <td className="whitespace-nowrap py-2 text-right tabular-nums">{formatMoney(Math.round(Number(l.qty) * Number(l.unit_price)), cur)}</td>
                       {!locked && (
                         <td className="py-2 pl-2 text-right">
                           <form action={removeJobLine}>
@@ -152,21 +154,21 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                       <td colSpan={2} className="pt-2 pr-3 text-right text-neutral-500">
                         VAT
                       </td>
-                      <td className="pt-2 text-right tabular-nums">{formatPula(vat)}</td>
+                      <td className="pt-2 text-right tabular-nums">{formatMoney(vat, cur)}</td>
                     </tr>
                   )}
                   <tr>
                     <td colSpan={2} className="pt-2 pr-3 text-right font-semibold">
                       Total
                     </td>
-                    <td className="pt-2 text-right font-semibold tabular-nums">{formatPula(total)}</td>
+                    <td className="pt-2 text-right font-semibold tabular-nums">{formatMoney(total, cur)}</td>
                   </tr>
                   {Number(job.paid) > 0 && (
                     <tr>
                       <td colSpan={2} className="pr-3 text-right text-neutral-500">
                         Paid online
                       </td>
-                      <td className="text-right tabular-nums">{formatPula(Number(job.paid))}</td>
+                      <td className="text-right tabular-nums">{formatMoney(Number(job.paid), cur)}</td>
                     </tr>
                   )}
                 </tfoot>
@@ -185,7 +187,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                       </option>
                       {(parts ?? []).map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} · {formatPula(Number(p.sell_price))}
+                          {p.name} · {formatMoney(Number(p.sell_price), cur)}
                         </option>
                       ))}
                     </Select>
@@ -205,7 +207,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   <Field label="Labour">
                     <Input name="description" placeholder="e.g. Fit front brake pads" maxLength={200} />
                   </Field>
-                  <Field label="Amount (P)">
+                  <Field label={`Amount (${cur.symbol})`}>
                     <Input name="amount" inputMode="decimal" required placeholder="300" />
                   </Field>
                 </ActionForm>
@@ -271,16 +273,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               {(s === "approved" || s === "in_progress") && <Step id={job.id} step="ready" label="Mark ready" variant="primary" notifyLabel={tell ? "Tell the customer (with a pay link)" : undefined} />}
               {s === "ready" && onWhatsApp && <Step id={job.id} step="notify_ready" label="Send the ready message again" />}
               {(s === "ready" || s === "approved" || s === "in_progress") && lines.length > 0 && (
-                <ActionForm action={jobStep} submitLabel={due > 0 ? `Collected, ${formatPula(due)} paid` : "Collected"} className="space-y-2 border-t border-neutral-100 pt-4 dark:border-neutral-800">
+                <ActionForm action={jobStep} submitLabel={due > 0 ? `Collected, ${formatMoney(due, cur)} paid` : "Collected"} className="space-y-2 border-t border-neutral-100 pt-4 dark:border-neutral-800">
                   <input type="hidden" name="job_id" value={job.id} />
                   <input type="hidden" name="step" value="collect" />
                   <Field label="Paid with" hint="Records the invoice; parts come out of stock.">
                     <Select name="method" defaultValue="cash">
-                      {PAY_METHODS.map(([v, l]) => (
-                        <option key={v} value={v}>
-                          {l}
-                        </option>
-                      ))}
+                      <MethodOptions country={current.country} credit />
                     </Select>
                   </Field>
                 </ActionForm>

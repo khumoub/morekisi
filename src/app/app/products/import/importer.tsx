@@ -1,8 +1,9 @@
 "use client";
+import type { Currency } from "@/lib/countries";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { parseProductCsv, TEMPLATE_CSV, type ParsedImport } from "@/lib/csv/products";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { Button, buttonClass, Card, Notice } from "@/components/ui";
 import { importProducts } from "../actions";
 
@@ -17,7 +18,7 @@ const COLUMN_LABEL: Record<string, string> = {
   stock: "Stock",
 };
 
-export function Importer() {
+export function Importer({ currency: cur }: { currency: Currency }) {
   const [file, setFile] = useState<string | null>(null);
   const [result, setResult] = useState<ParsedImport | null>(null);
   const [done, setDone] = useState<{ created: number; updated: number } | null>(null);
@@ -35,7 +36,7 @@ export function Importer() {
       return;
     }
     setFile(f.name);
-    setResult(parseProductCsv(await f.text()));
+    setResult(parseProductCsv(await f.text(), cur));
   }
 
   function submit() {
@@ -147,10 +148,10 @@ export function Importer() {
                       <td className="py-2 pr-3 text-neutral-500">{r.sku || "—"}</td>
                       <td className="py-2 pr-3 text-neutral-500">{r.category || "—"}</td>
                       <td className="py-2 pr-3 text-right tabular-nums">
-                        {formatPula(r.sell_price)}{r.unit && `/${r.unit}`}
+                        {formatMoney(r.sell_price, cur)}{r.unit && `/${r.unit}`}
                       </td>
                       <td className="py-2 pr-3 text-right tabular-nums text-neutral-500">
-                        {r.cost_price === null ? "—" : formatPula(r.cost_price)}
+                        {r.cost_price === null ? "—" : formatMoney(r.cost_price, cur)}
                       </td>
                       <td className="py-2 text-right tabular-nums">{r.stock ?? "—"}</td>
                     </tr>

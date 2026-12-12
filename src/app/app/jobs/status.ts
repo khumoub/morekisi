@@ -10,12 +10,3 @@ export const JOB_STATUS: Record<string, { label: string; tone: "neutral" | "gree
   cancelled: { label: "cancelled", tone: "red" },
 };
 
-export const PAY_METHODS = [
-  ["cash", "Cash"],
-  ["card", "Card"],
-  ["orange_money", "Orange Money"],
-  ["myzaka", "MyZaka"],
-  ["smega", "Smega"],
-  ["eft", "EFT"],
-  ["credit", "On account"],
-] as const;

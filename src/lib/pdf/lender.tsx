@@ -1,5 +1,6 @@
 import { Document, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 import { CATEGORY_LABEL, isCategory } from "@/lib/expenses";
 import { monthLabel } from "@/lib/reports/lender";
 import type { LenderReport } from "@/lib/reports/lender-data";
@@ -36,10 +37,10 @@ const s = StyleSheet.create({
 
 const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const p = (n: number | null, suffix = "%") => (n === null ? "—" : `${n}${suffix}`);
-const money = (n: number | null) => (n === null ? "—" : formatPula(n));
-const short = (n: number) => {
+const money = (n: number | null, cur: Currency) => (n === null ? "—" : formatMoney(n, cur));
+const short = (n: number, cur: Currency) => {
   const a = Math.abs(n);
-  const v = a >= 100_000_00 ? `P${(a / 100_000_00).toFixed(1)}m` : a >= 1_000_00 ? `P${Math.round(a / 1_000_00)}k` : formatPula(a);
+  const v = a >= 100_000_00 ? `${cur.symbol}${(a / 100_000_00).toFixed(1)}m` : a >= 1_000_00 ? `${cur.symbol}${Math.round(a / 1_000_00)}k` : formatMoney(a, cur);
   return n < 0 ? `-${v}` : v;
 };
 
@@ -56,6 +57,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 }
 
 function SalesChart({ report }: { report: LenderReport }) {
+  const cur = report.business.country.currency;
   const months = report.summary.months;
   const max = Math.max(...months.map((m) => m.revenue), 1);
   return (
@@ -63,7 +65,7 @@ function SalesChart({ report }: { report: LenderReport }) {
       <View style={{ flexDirection: "row", alignItems: "flex-end", height: 110, borderBottomWidth: 1, borderColor: LINE }}>
         {months.map((m) => (
           <View key={m.month} style={{ flexGrow: 1, flexBasis: 0, alignItems: "center", justifyContent: "flex-end", height: "100%", paddingHorizontal: 2 }}>
-            {m.recorded && m.revenue > 0 && <Text style={{ fontSize: 6, color: GREY, marginBottom: 2 }}>{short(m.revenue)}</Text>}
+            {m.recorded && m.revenue > 0 && <Text style={{ fontSize: 6, color: GREY, marginBottom: 2 }}>{short(m.revenue, cur)}</Text>}
             <View style={{ width: "100%", height: `${m.revenue ? Math.max((m.revenue / max) * 80, 1.5) : 0}%`, backgroundColor: m.partial ? "#9cc3f0" : BAR, borderTopLeftRadius: 2, borderTopRightRadius: 2 }} />
           </View>
         ))}
@@ -91,6 +93,7 @@ function Footer({ report, code, url }: { report: LenderReport; code: string; url
 }
 
 function LenderDocument({ report, code, url }: { report: LenderReport; code: string; url: string }) {
+  const cur = report.business.country.currency;
   const { business: b, summary: x } = report;
   const recorded = x.months.filter((m) => m.recorded);
   const lastDay = new Date(Date.parse(`${report.to}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
@@ -122,12 +125,12 @@ function LenderDocument({ report, code, url }: { report: LenderReport; code: str
         </View>
 
         <View style={s.grid}>
-          <Stat label="Sales (period)" value={short(x.totals.revenue)} note={`${x.monthsRecorded} complete month${x.monthsRecorded === 1 ? "" : "s"} recorded`} />
-          <Stat label="Average monthly sales" value={money(x.avgMonthlyRevenue)} note={x.growthPct === null ? "growth: needs 6 months" : `${x.growthPct >= 0 ? "+" : ""}${x.growthPct}% last 3 months`} />
-          <Stat label="Gross margin" value={p(x.grossMarginPct)} note={`gross profit ${short(x.totals.grossProfit)}`} />
-          <Stat label="Net profit (period)" value={short(x.totals.netProfit)} note={`${p(x.netMarginPct)} of sales · ${x.lossMonths} loss month${x.lossMonths === 1 ? "" : "s"}`} />
-          <Stat label="Money in" value={short(x.totals.moneyIn)} note="cash received, incl. debt payments" />
-          <Stat label="Money out" value={short(x.totals.moneyOut)} note="expenses and stock bought" />
+          <Stat label="Sales (period)" value={short(x.totals.revenue, cur)} note={`${x.monthsRecorded} complete month${x.monthsRecorded === 1 ? "" : "s"} recorded`} />
+          <Stat label="Average monthly sales" value={money(x.avgMonthlyRevenue, cur)} note={x.growthPct === null ? "growth: needs 6 months" : `${x.growthPct >= 0 ? "+" : ""}${x.growthPct}% last 3 months`} />
+          <Stat label="Gross margin" value={p(x.grossMarginPct)} note={`gross profit ${short(x.totals.grossProfit, cur)}`} />
+          <Stat label="Net profit (period)" value={short(x.totals.netProfit, cur)} note={`${p(x.netMarginPct)} of sales · ${x.lossMonths} loss month${x.lossMonths === 1 ? "" : "s"}`} />
+          <Stat label="Money in" value={short(x.totals.moneyIn, cur)} note="cash received, incl. debt payments" />
+          <Stat label="Money out" value={short(x.totals.moneyOut, cur)} note="expenses and stock bought" />
           <Stat label="Trading days / month" value={x.avgTradingDays === null ? "—" : String(x.avgTradingDays)} note="days with at least one sale" />
           <Stat label="Paid traceably" value={p(x.traceablePct)} note="card, mobile money, bank" />
         </View>
@@ -166,12 +169,12 @@ function LenderDocument({ report, code, url }: { report: LenderReport; code: str
                 {m.partial ? "*" : ""}
               </Text>
               <Text style={s.cNum}>{m.invoices}</Text>
-              <Text style={s.cNum}>{formatPula(m.revenue)}</Text>
-              <Text style={s.cNum}>{formatPula(m.grossProfit)}</Text>
-              <Text style={s.cNum}>{formatPula(m.expenses)}</Text>
-              <Text style={[s.cNum, m.netProfit < 0 ? { color: "#b91c1c" } : {}]}>{formatPula(m.netProfit)}</Text>
-              <Text style={s.cNum}>{formatPula(m.moneyIn)}</Text>
-              <Text style={s.cNum}>{formatPula(m.moneyOut)}</Text>
+              <Text style={s.cNum}>{formatMoney(m.revenue, cur)}</Text>
+              <Text style={s.cNum}>{formatMoney(m.grossProfit, cur)}</Text>
+              <Text style={s.cNum}>{formatMoney(m.expenses, cur)}</Text>
+              <Text style={[s.cNum, m.netProfit < 0 ? { color: "#b91c1c" } : {}]}>{formatMoney(m.netProfit, cur)}</Text>
+              <Text style={s.cNum}>{formatMoney(m.moneyIn, cur)}</Text>
+              <Text style={s.cNum}>{formatMoney(m.moneyOut, cur)}</Text>
             </View>
           ) : (
             <View key={m.month} style={s.tr} wrap={false}>
@@ -184,17 +187,17 @@ function LenderDocument({ report, code, url }: { report: LenderReport; code: str
           <View style={s.total}>
             <Text style={s.cMonth}>Total</Text>
             <Text style={s.cNum}>{recorded.reduce((t, m) => t + m.invoices, 0)}</Text>
-            <Text style={s.cNum}>{formatPula(x.totals.revenue)}</Text>
-            <Text style={s.cNum}>{formatPula(x.totals.grossProfit)}</Text>
-            <Text style={s.cNum}>{formatPula(x.totals.expenses)}</Text>
-            <Text style={s.cNum}>{formatPula(x.totals.netProfit)}</Text>
-            <Text style={s.cNum}>{formatPula(x.totals.moneyIn)}</Text>
-            <Text style={s.cNum}>{formatPula(x.totals.moneyOut)}</Text>
+            <Text style={s.cNum}>{formatMoney(x.totals.revenue, cur)}</Text>
+            <Text style={s.cNum}>{formatMoney(x.totals.grossProfit, cur)}</Text>
+            <Text style={s.cNum}>{formatMoney(x.totals.expenses, cur)}</Text>
+            <Text style={s.cNum}>{formatMoney(x.totals.netProfit, cur)}</Text>
+            <Text style={s.cNum}>{formatMoney(x.totals.moneyIn, cur)}</Text>
+            <Text style={s.cNum}>{formatMoney(x.totals.moneyOut, cur)}</Text>
           </View>
         )}
         <Text style={[s.muted, { fontSize: 7, marginTop: 3 }]}>
           * current month so far. Sales include VAT; gross profit = sales excluding VAT less the cost of goods sold. Net profit = gross profit less expenses{" "}
-          (excluding VAT for VAT-registered businesses). Money out includes stock bought ({formatPula(x.totals.stockBought)} in the period).
+          (excluding VAT for VAT-registered businesses). Money out includes stock bought ({formatMoney(x.totals.stockBought, cur)} in the period).
         </Text>
 
         <View style={{ flexDirection: "row", gap: 18, marginTop: 4 }}>
@@ -218,7 +221,7 @@ function LenderDocument({ report, code, url }: { report: LenderReport; code: str
             <Text style={s.h2}>Stock</Text>
             <View style={s.tr}>
               <Text style={{ flexGrow: 1 }}>Stock on hand, at cost (today)</Text>
-              <Text>{formatPula(x.stockValue)}</Text>
+              <Text>{formatMoney(x.stockValue, cur)}</Text>
             </View>
           </View>
 
@@ -227,12 +230,12 @@ function LenderDocument({ report, code, url }: { report: LenderReport; code: str
             {x.debtors.buckets.map((d) => (
               <View key={d.label} style={s.tr}>
                 <Text style={{ flexGrow: 1 }}>{d.label}</Text>
-                <Text>{formatPula(d.amount)}</Text>
+                <Text>{formatMoney(d.amount, cur)}</Text>
               </View>
             ))}
             <View style={s.total}>
               <Text style={{ flexGrow: 1 }}>Total owed</Text>
-              <Text>{formatPula(x.debtors.total)}</Text>
+              <Text>{formatMoney(x.debtors.total, cur)}</Text>
             </View>
 
             <Text style={s.h2}>Expenses by type (period)</Text>
@@ -240,7 +243,7 @@ function LenderDocument({ report, code, url }: { report: LenderReport; code: str
             {x.expensesByCategory.map((e) => (
               <View key={e.category} style={s.tr}>
                 <Text style={{ flexGrow: 1 }}>{isCategory(e.category) ? CATEGORY_LABEL[e.category] : e.category}</Text>
-                <Text>{formatPula(e.amount)}</Text>
+                <Text>{formatMoney(e.amount, cur)}</Text>
               </View>
             ))}
           </View>

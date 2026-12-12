@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Plan } from "@/lib/billing/access";
-import { formatPula } from "@/lib/money";
+import { formatBwp } from "@/lib/money";
 
 const limit = (n: number | null, what: string, one: string) =>
   n === null ? `Unlimited ${what}` : `${n.toLocaleString("en-BW")} ${n === 1 ? one : what}`;
@@ -21,7 +21,7 @@ export function PlanCards({ plans, current, action }: { plans: Plan[]; current?:
             {p.code === current && <span className="text-xs font-medium text-emerald-700">Your plan</span>}
           </div>
           <p className="mt-2 text-2xl font-bold">
-            {formatPula(p.priceThebe)}
+            {formatBwp(p.priceThebe)}
             <span className="text-sm font-normal text-neutral-500"> / month</span>
           </p>
           <ul className="mt-3 flex-1 space-y-1 text-sm text-neutral-600 dark:text-neutral-400">

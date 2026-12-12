@@ -1,4 +1,5 @@
 "use client";
+import { methodName, type Country, type Currency } from "@/lib/countries";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
@@ -6,7 +7,7 @@ import {
   cartCount,
   cartTotal,
   changeDue,
-  COUNTER_METHODS,
+  counterMethods,
   findByCode,
   lineTotal,
   searchProducts,
@@ -16,7 +17,7 @@ import {
   type CounterMethod,
   type CounterProduct,
 } from "@/lib/counter";
-import { formatPula, parsePula } from "@/lib/money";
+import { formatMoney, parseMoney } from "@/lib/money";
 import { Button, buttonClass, Input, Notice } from "@/components/ui";
 import { counterSale, linkBarcode, type CounterSaleResult } from "./actions";
 
@@ -26,15 +27,8 @@ interface Customer {
   phone: string | null;
 }
 
-const METHOD: Record<CounterMethod, string> = {
-  cash: "💵 Cash",
-  card: "💳 Card",
-  orange_money: "🟠 Orange Money",
-  myzaka: "MyZaka",
-  smega: "Smega",
-  eft: "🏦 EFT",
-  credit: "📒 On account",
-};
+const ICON: Partial<Record<CounterMethod, string>> = { cash: "💵 ", card: "💳 ", eft: "🏦 ", credit: "📒 ", orange_money: "🟠 " };
+const methodLabel = (m: CounterMethod, c: Country) => `${ICON[m] ?? "📱 "}${m === "credit" ? "On account" : m === "eft" ? "EFT" : methodName(m, c)}`;
 
 // ── Camera scanning (BarcodeDetector: Chrome on Android, Edge, recent Safari) ──
 interface DetectedBarcode {
@@ -73,11 +67,14 @@ export function CounterScreen({
   products: initialProducts,
   customers,
   canLinkBarcodes,
+  country,
 }: {
   products: CounterProduct[];
   customers: Customer[];
   canLinkBarcodes: boolean;
+  country: Country;
 }) {
+  const cur = country.currency;
   const [products, setProducts] = useState(initialProducts);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [query, setQuery] = useState("");
@@ -98,7 +95,7 @@ export function CounterScreen({
   const total = cartTotal(cart);
   const short = useMemo(() => new Set(shortages(cart, products).map((l) => l.productId)), [cart, products]);
   const results = useMemo(() => (query.trim().length >= 2 ? searchProducts(products, query) : []), [products, query]);
-  const tenderedThebe = tendered.trim() ? parsePula(tendered) : null;
+  const tenderedThebe = tendered.trim() ? parseMoney(tendered, cur) : null;
   const change = method === "cash" ? changeDue(total, tenderedThebe) : null;
 
   const refocus = useCallback(() => {
@@ -249,14 +246,14 @@ export function CounterScreen({
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 dark:border-emerald-900 dark:bg-emerald-950">
           <p className="text-4xl">✅</p>
           <p className="mt-2 text-lg font-semibold">Sale saved · {done.sale.invoiceNo}</p>
-          <p className="text-3xl font-bold tabular-nums">{formatPula(done.sale.total)}</p>
+          <p className="text-3xl font-bold tabular-nums">{formatMoney(done.sale.total, cur)}</p>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            {METHOD[done.method]}
+            {methodLabel(done.method, country)}
             {done.customer ? ` · ${done.customer.name}` : ""}
           </p>
           {done.change !== null && done.change > 0 && (
             <p className="mt-3 text-xl font-semibold">
-              Change: <span className="tabular-nums">{formatPula(done.change)}</span>
+              Change: <span className="tabular-nums">{formatMoney(done.change, cur)}</span>
             </p>
           )}
         </div>
@@ -340,7 +337,7 @@ export function CounterScreen({
                     {p.trackStock ? ` · ${p.available} ${p.unit} in stock` : ""}
                   </span>
                 </span>
-                <span className="tabular-nums">{formatPula(p.price)}</span>
+                <span className="tabular-nums">{formatMoney(p.price, cur)}</span>
               </button>
             </li>
           ))}
@@ -352,6 +349,7 @@ export function CounterScreen({
           code={unknownCode}
           products={products}
           canLink={canLinkBarcodes}
+          cur={cur}
           onClose={() => (setUnknownCode(null), refocus())}
           onLinked={(p) => {
             setProducts((ps) => ps.map((x) => (x.id === p.id ? { ...x, barcode: unknownCode } : x)));
@@ -372,7 +370,7 @@ export function CounterScreen({
               <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
                 <p className="font-medium">{l.name}</p>
                 <p className="text-xs text-neutral-500">
-                  {formatPula(l.price)} / {l.unit}
+                  {formatMoney(l.price, cur)} / {l.unit}
                   {short.has(l.productId) && <span className="ml-2 text-amber-700 dark:text-amber-400">more than in stock</span>}
                 </p>
               </div>
@@ -394,7 +392,7 @@ export function CounterScreen({
                   +
                 </button>
               </div>
-              <p className="ml-auto w-24 text-right font-medium tabular-nums">{formatPula(lineTotal(l))}</p>
+              <p className="ml-auto w-24 text-right font-medium tabular-nums">{formatMoney(lineTotal(l), cur)}</p>
             </div>
           ))
         )}
@@ -406,7 +404,7 @@ export function CounterScreen({
           <div>
             <p className="mb-2 text-sm font-medium">How did they pay?</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {COUNTER_METHODS.map((m) => (
+              {counterMethods(country).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -414,7 +412,7 @@ export function CounterScreen({
                   aria-pressed={method === m}
                   className={`rounded-lg border px-3 py-3 text-sm ${method === m ? "border-emerald-600 bg-emerald-50 font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : "border-neutral-300 dark:border-neutral-700"}`}
                 >
-                  {METHOD[m]}
+                  {methodLabel(m, country)}
                 </button>
               ))}
             </div>
@@ -429,16 +427,16 @@ export function CounterScreen({
                 <Input id="tendered" inputMode="decimal" value={tendered} onChange={(e) => setTendered(e.target.value)} placeholder={(total / 100).toFixed(2)} className="w-32 py-3 text-base" />
                 {quickCash(total).map((v) => (
                   <button key={v} type="button" onClick={() => setTendered((v / 100).toFixed(2))} className="rounded-lg border border-neutral-300 px-3 text-sm tabular-nums dark:border-neutral-700">
-                    {v === total ? "Exact" : formatPula(v)}
+                    {v === total ? "Exact" : formatMoney(v, cur)}
                   </button>
                 ))}
               </div>
               {tenderedThebe !== null &&
                 (change === null ? (
-                  <p className="mt-2 text-sm text-red-700 dark:text-red-400">That&apos;s less than {formatPula(total)}.</p>
+                  <p className="mt-2 text-sm text-red-700 dark:text-red-400">That&apos;s less than {formatMoney(total, cur)}.</p>
                 ) : (
                   <p className="mt-2 text-lg font-semibold">
-                    Change: <span className="tabular-nums">{formatPula(change)}</span>
+                    Change: <span className="tabular-nums">{formatMoney(change, cur)}</span>
                   </p>
                 ))}
             </div>
@@ -508,7 +506,7 @@ export function CounterScreen({
                   </button>
                 )}
               </p>
-              <p className="text-2xl font-bold tabular-nums">{formatPula(total)}</p>
+              <p className="text-2xl font-bold tabular-nums">{formatMoney(total, cur)}</p>
             </div>
             {checkout ? (
               <>
@@ -521,7 +519,7 @@ export function CounterScreen({
               </>
             ) : (
               <Button className="px-6 py-3 text-base" onClick={() => setCheckout(true)}>
-                Charge {formatPula(total)}
+                Charge {formatMoney(total, cur)}
               </Button>
             )}
           </div>
@@ -531,10 +529,11 @@ export function CounterScreen({
   );
 }
 
-/** Exact, then the next round notes a customer is likely to hand over. */
+/** Exact, then the next round notes a customer is likely to hand over (at the scale of the total, so it works for any currency). */
 function quickCash(total: number): number[] {
   const out = [total];
-  for (const step of [1000, 5000, 10000, 20000]) {
+  const steps = [1, 2, 5].flatMap((d) => [1e3, 1e4, 1e5, 1e6, 1e7].map((p) => d * p)).sort((a, b) => a - b);
+  for (const step of steps.filter((s) => s * 10 >= total)) {
     const v = Math.ceil(total / step) * step;
     if (v > total && !out.includes(v)) out.push(v);
   }
@@ -547,7 +546,9 @@ function UnknownCode({
   canLink,
   onClose,
   onLinked,
+  cur,
 }: {
+  cur: Currency;
   code: string;
   products: CounterProduct[];
   canLink: boolean;
@@ -586,7 +587,7 @@ function UnknownCode({
                 })
               }
             >
-              {p.name} <span className="text-neutral-500">· {formatPula(p.price)}</span>
+              {p.name} <span className="text-neutral-500">· {formatMoney(p.price, cur)}</span>
             </button>
           ))}
           {error && <p className="mt-2 text-sm text-red-700">{error}</p>}

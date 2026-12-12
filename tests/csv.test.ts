@@ -1,9 +1,10 @@
+import { BWP } from "@/lib/money";
 import { describe, expect, it } from "vitest";
 import { parseProductCsv, TEMPLATE_CSV, toImportPayload } from "@/lib/csv/products";
 
 describe("product CSV import", () => {
   it("reads the template", () => {
-    const r = parseProductCsv(TEMPLATE_CSV);
+    const r = parseProductCsv(TEMPLATE_CSV, BWP);
     expect(r.errors).toEqual([]);
     expect(r.rows).toHaveLength(2);
     expect(r.rows[0]).toMatchObject({
@@ -22,7 +23,7 @@ describe("product CSV import", () => {
     const csv =
       "﻿Item Code;Item Description;Retail;Buying Price;SOH;Supplier\n" +
       'B1;Bricks (cement) 140mm;P 6.50;P4.80;"1,200";Brickworks\n';
-    const r = parseProductCsv(csv);
+    const r = parseProductCsv(csv, BWP);
     expect(r.errors).toEqual([]);
     expect(r.columns).toMatchObject({ sku: "Item Code", name: "Item Description", sell_price: "Retail", stock: "SOH" });
     expect(r.ignoredColumns).toEqual(["Supplier"]);
@@ -30,7 +31,7 @@ describe("product CSV import", () => {
   });
 
   it("reports missing required columns", () => {
-    const r = parseProductCsv("code,qty\nA,1\n");
+    const r = parseProductCsv("code,qty\nA,1\n", BWP);
     expect(r.rows).toEqual([]);
     expect(r.errors.map((e) => e.message).join(" ")).toMatch(/name column.*price column/);
   });
@@ -46,7 +47,7 @@ describe("product CSV import", () => {
       "Sand,250,,",
       "sand,250,,",
     ].join("\n");
-    const r = parseProductCsv(csv);
+    const r = parseProductCsv(csv, BWP);
     expect(r.rows.map((x) => x.name)).toEqual(["Cement", "Sand"]);
     expect(r.errors).toEqual([
       { line: 3, message: "Missing product name." },
@@ -58,7 +59,7 @@ describe("product CSV import", () => {
   });
 
   it("leaves out empty optional values so the database keeps what it has", () => {
-    const [row] = toImportPayload(parseProductCsv("name,price\nSand,250\n").rows);
+    const [row] = toImportPayload(parseProductCsv("name,price\nSand,250\n", BWP).rows);
     expect(row).toEqual({ sku: "", name: "Sand", category: "", sell_price: 25000 });
   });
 });

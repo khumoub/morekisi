@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { formatPula, parsePula } from "@/lib/money";
+import { BWP, formatMoney, parseMoney } from "@/lib/money";
 import { toE164, toWaId } from "@/lib/phone";
 import { verifySignature } from "@/lib/whatsapp/signature";
 import { buildPayload, fit } from "@/lib/whatsapp/outbound";
@@ -10,20 +10,20 @@ import { formatDeliveryAreas, parseDeliveryAreas } from "@/lib/delivery-areas";
 
 describe("money", () => {
   it("formats thebe as Pula", () => {
-    expect(formatPula(250000)).toBe("P2,500.00");
-    expect(formatPula(30702)).toBe("P307.02");
-    expect(formatPula(-10000)).toBe("-P100.00");
-    expect(formatPula(0)).toBe("P0.00");
+    expect(formatMoney(250000, BWP)).toBe("P2,500.00");
+    expect(formatMoney(30702, BWP)).toBe("P307.02");
+    expect(formatMoney(-10000, BWP)).toBe("-P100.00");
+    expect(formatMoney(0, BWP)).toBe("P0.00");
   });
   it("parses what people type", () => {
-    expect(parsePula("P2,500")).toBe(250000);
-    expect(parsePula("p 95")).toBe(9500);
-    expect(parsePula("2500.50")).toBe(250050);
-    expect(parsePula("BWP 1 200")).toBe(120000);
-    expect(parsePula("1.2k")).toBe(120000);
-    expect(parsePula("500 pula")).toBe(50000);
-    expect(parsePula("cement")).toBeNull();
-    expect(parsePula("1.234")).toBeNull();
+    expect(parseMoney("P2,500", BWP)).toBe(250000);
+    expect(parseMoney("p 95", BWP)).toBe(9500);
+    expect(parseMoney("2500.50", BWP)).toBe(250050);
+    expect(parseMoney("BWP 1 200", BWP)).toBe(120000);
+    expect(parseMoney("1.2k", BWP)).toBe(120000);
+    expect(parseMoney("500 pula", BWP)).toBe(50000);
+    expect(parseMoney("cement", BWP)).toBeNull();
+    expect(parseMoney("1.234", BWP)).toBeNull();
   });
 });
 
@@ -126,7 +126,7 @@ describe("webhook parsing", () => {
 
 describe("delivery areas", () => {
   it("reads what owners type", () => {
-    const { areas, errors } = parseDeliveryAreas("Tlokweng = 150\nMogoditshane: P200\n\nBlock 8 free\nGaborone West 75.50\nPhakalane - 1,000");
+    const { areas, errors } = parseDeliveryAreas("Tlokweng = 150\nMogoditshane: P200\n\nBlock 8 free\nGaborone West 75.50\nPhakalane - 1,000", BWP);
     expect(errors).toEqual([]);
     expect(areas).toEqual([
       { name: "Tlokweng", fee: 15000 },
@@ -137,12 +137,12 @@ describe("delivery areas", () => {
     ]);
   });
   it("reports lines it can't read", () => {
-    expect(parseDeliveryAreas("Tlokweng\nKanye = abc").errors).toHaveLength(2);
+    expect(parseDeliveryAreas("Tlokweng\nKanye = abc", BWP).errors).toHaveLength(2);
   });
   it("round-trips", () => {
     const text = formatDeliveryAreas([{ name: "Tlokweng", fee: 15000 }, { name: "Block 8", fee: 0 }]);
     expect(text).toBe("Tlokweng = 150.00\nBlock 8 = free");
-    expect(parseDeliveryAreas(text).areas).toEqual([{ name: "Tlokweng", fee: 15000 }, { name: "Block 8", fee: 0 }]);
+    expect(parseDeliveryAreas(text, BWP).areas).toEqual([{ name: "Tlokweng", fee: 15000 }, { name: "Block 8", fee: 0 }]);
   });
 });
 

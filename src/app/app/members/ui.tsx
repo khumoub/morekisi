@@ -1,24 +1,15 @@
 import { Badge, Select } from "@/components/ui";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import { methodName, moneyMethods, type Country, type Currency } from "@/lib/countries";
 import type { MemberPosition } from "@/lib/groups/ledger";
 
-export const METHOD_OPTIONS = [
-  ["cash", "Cash"],
-  ["orange_money", "Orange Money"],
-  ["myzaka", "MyZaka"],
-  ["smega", "Smega"],
-  ["eft", "Bank transfer"],
-  ["card", "Card"],
-] as const;
-
-export const methodLabel = (m: string | null) => METHOD_OPTIONS.find(([v]) => v === m)?.[1] ?? "";
-
-export function MethodSelect({ name = "method", defaultValue = "cash" }: { name?: string; defaultValue?: string }) {
+/** How money was paid: cash, the country's mobile money, card, bank transfer. */
+export function MethodSelect({ country, name = "method", defaultValue = "cash" }: { country: Country; name?: string; defaultValue?: string }) {
   return (
     <Select name={name} defaultValue={defaultValue}>
-      {METHOD_OPTIONS.map(([v, l]) => (
-        <option key={v} value={v}>
-          {l}
+      {moneyMethods(country).map((m) => (
+        <option key={m} value={m}>
+          {methodName(m, country)}
         </option>
       ))}
     </Select>
@@ -26,10 +17,10 @@ export function MethodSelect({ name = "method", defaultValue = "cash" }: { name?
 }
 
 /** Owed, ahead or up to date. */
-export function StandingBadge({ p }: { p: Pick<MemberPosition, "arrears" | "monthsBehind" | "status"> }) {
+export function StandingBadge({ p, cur }: { p: Pick<MemberPosition, "arrears" | "monthsBehind" | "status">; cur: Currency }) {
   if (p.status === "left") return <Badge>Left</Badge>;
-  if (p.arrears > 0) return <Badge tone={p.monthsBehind > 1 ? "red" : "amber"}>Owes {formatPula(p.arrears)}</Badge>;
-  if (p.arrears < 0) return <Badge tone="green">{formatPula(-p.arrears)} ahead</Badge>;
+  if (p.arrears > 0) return <Badge tone={p.monthsBehind > 1 ? "red" : "amber"}>Owes {formatMoney(p.arrears, cur)}</Badge>;
+  if (p.arrears < 0) return <Badge tone="green">{formatMoney(-p.arrears, cur)} ahead</Badge>;
   return <Badge tone="green">Up to date</Badge>;
 }
 

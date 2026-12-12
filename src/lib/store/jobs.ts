@@ -5,8 +5,9 @@
  *     customer answers a quote that came as a template, outside the 24-hour window)
  * The staff side (intake, parts and labour, marking ready, collection) is in the dashboard.
  */
+import { curOf } from "@/lib/engine/currency";
 import { alertMessage } from "@/lib/engine/alerts";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { JOB, JOB_STATUS_LABEL, jobSummary, jobTitle } from "@/lib/jobs/notify";
 import type { Context, Customer, JobInfo } from "@/lib/engine/types";
 
@@ -31,7 +32,7 @@ export async function showMyJobs(ctx: Context, customer: Customer, jobs?: JobInf
     // One job (or one waiting for an answer): show it with the buttons it needs
     const j = quoted[0] ?? list[0];
     const others = list.filter((x) => x.id !== j.id).map((x) => `🔧 ${jobTitle(x)}: ${JOB_STATUS_LABEL[x.status]}`);
-    const body = [jobSummary(j), ...(others.length ? ["", ...others] : [])].join("\n");
+    const body = [jobSummary(j, curOf(ctx)), ...(others.length ? ["", ...others] : [])].join("\n");
     if (j.status === "quoted") {
       await ctx.reply({ type: "buttons", body: `${body}\n\nShall we go ahead?`, buttons: [{ id: JOB.approve(j.id), title: "✅ Approve" }, { id: JOB.decline(j.id), title: "❌ Decline" }] });
     } else {
@@ -60,7 +61,7 @@ async function answerQuote(ctx: Context, j: JobInfo, approve: boolean) {
     ctx,
     updated,
     approve
-      ? `👍 *Quote approved*: ${updated.jobNo}, ${updated.customerName}, ${updated.item} (${formatPula(updated.total)}). You can start the work.`
+      ? `👍 *Quote approved*: ${updated.jobNo}, ${updated.customerName}, ${updated.item} (${formatMoney(updated.total, curOf(ctx))}). You can start the work.`
       : `❌ *Quote declined*: ${updated.jobNo}, ${updated.customerName}, ${updated.item}. The item is waiting to be collected.`,
   );
 }
@@ -80,7 +81,7 @@ export async function handleJobTap(ctx: Context, customer: Customer, id: string)
   }
   if (action === "ok" || action === "no") {
     if (j.status !== "quoted") {
-      await ctx.reply({ type: "text", text: `That quote has already been answered.\n\n${jobSummary(j)}` });
+      await ctx.reply({ type: "text", text: `That quote has already been answered.\n\n${jobSummary(j, curOf(ctx))}` });
       return true;
     }
     await answerQuote(ctx, j, action === "ok");

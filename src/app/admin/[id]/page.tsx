@@ -4,7 +4,7 @@ import { adminClient } from "@/lib/db/server";
 import { accessFor, type SubscriptionStatus } from "@/lib/billing/access";
 import { getMetaPricing, getPlans, getUsage } from "@/lib/billing/data";
 import { estimateMetaCost, sentTotal } from "@/lib/billing/messages";
-import { formatPula } from "@/lib/money";
+import { formatBwp } from "@/lib/money";
 import { Badge, buttonClass, Card, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { adminExtendTrial, adminRecordPayment, adminSetPlan, adminSetStatus } from "../actions";
 
@@ -87,7 +87,7 @@ export default async function AdminShop({ params, searchParams }: { params: Prom
               ["WhatsApp sent this month", sentTotal(usage.sent), plan.messageAllowance],
               ["WhatsApp received", usage.messagesIn, null],
               ["  promotions / updates / replies", `${usage.sent.marketing} / ${usage.sent.utility} / ${usage.sent.service}`, null],
-              ["Meta charges (est.)", formatPula(estimateMetaCost(usage.sent, pricing).thebe), null],
+              ["Meta charges (est.)", formatBwp(estimateMetaCost(usage.sent, pricing).thebe), null],
             ].map(([label, used, max]) => (
               <div key={String(label)} className="flex justify-between">
                 <dt className="text-neutral-500">{label}</dt>
@@ -145,7 +145,7 @@ export default async function AdminShop({ params, searchParams }: { params: Prom
                 <Select name="plan" defaultValue={shop.plan}>
                   {plans.map((p) => (
                     <option key={p.code} value={p.code}>
-                      {p.name} ({formatPula(p.priceThebe)})
+                      {p.name} ({formatBwp(p.priceThebe)})
                     </option>
                   ))}
                 </Select>
@@ -202,7 +202,7 @@ export default async function AdminShop({ params, searchParams }: { params: Prom
                 <td className="py-2 pr-3 text-neutral-500">{date(e.created_at)}</td>
                 <td className="py-2 pr-3">{e.kind.replace("_", " ")}</td>
                 <td className="py-2 pr-3">
-                  {e.amount ? formatPula(e.amount) : ""}
+                  {e.amount ? formatBwp(e.amount) : ""}
                   {e.months ? ` · ${e.months} mo` : ""}
                 </td>
                 <td className="py-2 pr-3">{e.detail}</td>

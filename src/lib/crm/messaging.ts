@@ -2,7 +2,8 @@ import "server-only";
 import { adminClient } from "@/lib/db/server";
 import { supabaseRepo } from "@/lib/db/supabase-repo";
 import { inServiceWindow, templateSafe } from "@/lib/engine/alerts";
-import { formatPula } from "@/lib/money";
+import { country, currencyOf } from "@/lib/countries";
+import { formatMoney } from "@/lib/money";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 
@@ -125,18 +126,20 @@ export async function dueReminders(businessId: string, now = new Date()): Promis
 
 export async function sendReminders(businessId: string, now = new Date()): Promise<{ sent: number; skipped: number; failed: number }> {
   const db = adminClient();
-  const { data: b } = await db.from("businesses").select("name, invoice_footer").eq("id", businessId).single();
+  const { data: b } = await db.from("businesses").select("name, invoice_footer, country").eq("id", businessId).single();
   if (!b) return { sent: 0, skipped: 0, failed: 0 };
+  const cur = currencyOf(b.country);
+  const hello = country(b.country).greeting;
   const contacts = await businessContacts(businessId);
   const result = { sent: 0, skipped: 0, failed: 0 };
   for (const r of await dueReminders(businessId, now)) {
     const since = r.oldestUnpaid ? new Date(r.oldestUnpaid).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : null;
     const payUrl = await supabaseRepo(db).createPaymentLink({ businessId, customerId: r.id, kind: "balance", targetId: null, amount: r.balance, description: "your account balance" }).catch(() => null);
     const howToPay = payUrl ? `Pay online: ${payUrl}` : b.invoice_footer ? `You can pay by: ${b.invoice_footer}` : "You can pay at the shop.";
-    const text = `Dumela ${r.name.split(" ")[0]} 👋\nA friendly reminder from *${b.name}*: your account balance is *${formatPula(r.balance)}*${since ? ` (since ${since})` : ""}.\n${howToPay}\n\nReply here if you have any questions, or *STOP* to stop reminders.`;
+    const text = `${hello} ${r.name.split(" ")[0]} 👋\nA friendly reminder from *${b.name}*: your account balance is *${formatMoney(r.balance, cur)}*${since ? ` (since ${since})` : ""}.\n${howToPay}\n\nReply here if you have any questions, or *STOP* to stop reminders.`;
     const msg = simulator()
       ? { type: "text" as const, text }
-      : messageFor(r, now, text, { name: process.env.WHATSAPP_REMINDER_TEMPLATE, params: [r.name.split(" ")[0], b.name, formatPula(r.balance), howToPay], category: "utility" });
+      : messageFor(r, now, text, { name: process.env.WHATSAPP_REMINDER_TEMPLATE, params: [r.name.split(" ")[0], b.name, formatMoney(r.balance, cur), howToPay], category: "utility" });
     if (!msg) {
       result.skipped++;
       continue;

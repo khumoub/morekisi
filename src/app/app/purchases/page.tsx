@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { fmtDate } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { createPO, saveSupplier } from "./actions";
@@ -13,6 +13,8 @@ const TONE = { draft: "neutral", sent: "amber", received: "green", cancelled: "r
 
 export default async function PurchasesPage({ searchParams }: { searchParams: Promise<{ done?: string }> }) {
   const { current } = await requireRole("manager");
+  const tz = current.timezone;
+  const cur = current.currency;
   const { done } = await searchParams;
   const db = adminClient();
   const [{ data: suppliers }, { data: pos }, { data: low }] = await Promise.all([
@@ -64,7 +66,7 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
                     <th className="py-2 font-medium">Product</th>
                     <th className="py-2 text-right font-medium">Available</th>
                     <th className="py-2 font-medium">Order qty</th>
-                    <th className="py-2 font-medium">Cost each (P)</th>
+                    <th className="py-2 font-medium">Cost each ({cur.symbol})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
@@ -128,8 +130,8 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
                     </Link>
                   </td>
                   <td className="py-2">{(po.suppliers as unknown as { name: string }).name}</td>
-                  <td className="py-2 text-neutral-500">{fmtDate(po.created_at)}</td>
-                  <td className="py-2 text-right tabular-nums">{formatPula(Number(po.total))}</td>
+                  <td className="py-2 text-neutral-500">{fmtDate(po.created_at, false, tz)}</td>
+                  <td className="py-2 text-right tabular-nums">{formatMoney(Number(po.total), cur)}</td>
                   <td className="py-2 text-right">
                     <Badge tone={TONE[po.status as keyof typeof TONE]}>{po.status}</Badge>
                   </td>

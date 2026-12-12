@@ -7,15 +7,16 @@ import { messageAllowanceFor } from "@/lib/billing/allowance";
 import { promotionBlocked } from "@/lib/billing/messages";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
 export async function saveReminderSettings(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("owner");
+  const cur = current.currency;
   const every = Number(str(form, "every"));
-  const min = parsePula(str(form, "min") || "0");
+  const min = parseMoney(str(form, "min") || "0", cur);
   if (!Number.isInteger(every) || every < 1 || every > 90) return { error: "Remind every 1–90 days." };
   if (min === null) return { error: "Minimum balance must be an amount." };
   const db = await userClient();

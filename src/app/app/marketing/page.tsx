@@ -2,7 +2,7 @@ import { requireRole } from "@/lib/auth/session";
 import { campaignBuyers, dueReminders, segmentRecipients, SEGMENT_LABEL, type Segment } from "@/lib/crm/messaging";
 import { userClient } from "@/lib/db/user";
 import { fmtDate } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { ActionForm } from "@/components/action-form";
 import { buttonClass, Card, Checkbox, Field, Input, Notice, PageHeader, Select, Textarea } from "@/components/ui";
 import { saveReminderSettings, sendBroadcast, sendRemindersNow } from "./actions";
@@ -11,6 +11,8 @@ export const metadata = { title: "Marketing · Morekisi" };
 
 export default async function MarketingPage({ searchParams }: { searchParams: Promise<{ done?: string }> }) {
   const { current } = await requireRole("manager");
+  const tz = current.timezone;
+  const cur = current.currency;
   const { done } = await searchParams;
   const db = await userClient();
   const [{ data: b }, { data: campaigns }, due] = await Promise.all([
@@ -42,7 +44,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
               <Field label="Remind every (days)">
                 <Input name="every" type="number" min={1} max={90} defaultValue={b?.reminder_every_days ?? 7} />
               </Field>
-              <Field label="Only if they owe at least (P)">
+              <Field label={`Only if they owe at least (${cur.symbol})`}>
                 <Input name="min" inputMode="decimal" defaultValue={((b?.reminder_min_balance ?? 10000) / 100).toFixed(2)} />
               </Field>
             </div>
@@ -56,7 +58,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
                 {due.slice(0, 10).map((d) => (
                   <li key={d.id} className="flex justify-between py-1.5">
                     <span>{d.name}</span>
-                    <span className="tabular-nums">{formatPula(d.balance)}</span>
+                    <span className="tabular-nums">{formatMoney(d.balance, cur)}</span>
                   </li>
                 ))}
               </ul>
@@ -119,14 +121,14 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
                     <span className="font-medium">{c.name}</span>
                     <span className="block text-xs text-neutral-500">{SEGMENT_LABEL(c.segment as Segment)}</span>
                   </td>
-                  <td className="py-2">{c.sent_at ? fmtDate(c.sent_at, true) : "—"}</td>
+                  <td className="py-2">{c.sent_at ? fmtDate(c.sent_at, true, tz) : "—"}</td>
                   <td className="py-2 text-right tabular-nums">
                     {c.sent_count}
                     {c.skipped_count > 0 && <span className="block text-xs text-neutral-500">{c.skipped_count} skipped</span>}
                   </td>
                   <td className="py-2 text-right tabular-nums">
                     {effects[i].buyers} customer{effects[i].buyers === 1 ? "" : "s"}
-                    <span className="block text-xs text-neutral-500">{formatPula(effects[i].revenue)}</span>
+                    <span className="block text-xs text-neutral-500">{formatMoney(effects[i].revenue, cur)}</span>
                   </td>
                 </tr>
               ))}

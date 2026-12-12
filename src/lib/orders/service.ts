@@ -1,6 +1,7 @@
 import { alertMessage } from "@/lib/engine/alerts";
 import type { OrderInfo, OutboundFile, PaymentMethod, Repo } from "@/lib/engine/types";
-import { formatPula } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
+import { formatMoney } from "@/lib/money";
 import { renderInvoicePdf } from "@/lib/pdf/invoice";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 
@@ -13,6 +14,7 @@ export interface OrderDeps {
   repo: Repo;
   businessId: string;
   shopName: string;
+  currency: Currency;
   now: Date;
   sendTo: (waId: string, msg: OutboundMessage) => Promise<boolean>;
   sendFileTo: (waId: string, file: OutboundFile, caption?: string) => Promise<boolean>;
@@ -69,7 +71,7 @@ export async function acceptOrder(deps: OrderDeps, orderId: string, userId: stri
   const o = await deps.repo.approveOrder(orderId, userId, fee);
   const delivery =
     o.fulfilment === "delivery"
-      ? `Delivery${o.deliveryArea ? ` to ${o.deliveryArea}` : ""}: ${o.deliveryFee ? formatPula(o.deliveryFee) : "free"}`
+      ? `Delivery${o.deliveryArea ? ` to ${o.deliveryArea}` : ""}: ${o.deliveryFee ? formatMoney(o.deliveryFee, deps.currency) : "free"}`
       : "Collection from the shop";
   await tellCustomer(
     deps,
@@ -78,13 +80,13 @@ export async function acceptOrder(deps: OrderDeps, orderId: string, userId: stri
       `✅ Your order *${o.orderNo}* is confirmed!`,
       ...o.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`),
       delivery,
-      `*Total ${formatPula(o.total)}*`,
+      `*Total ${formatMoney(o.total, deps.currency)}*`,
       "",
       o.fulfilment === "delivery" ? "We'll tell you when it's on its way." : "We'll tell you when it's ready to collect.",
       ...(await payLine(deps, o)),
     ].join("\n"),
   );
-  return { ok: true, order: o, message: `✅ ${o.orderNo} accepted (${formatPula(o.total)}). ${o.customerName} has been told.` };
+  return { ok: true, order: o, message: `✅ ${o.orderNo} accepted (${formatMoney(o.total, deps.currency)}). ${o.customerName} has been told.` };
 }
 
 export async function rejectOrder(deps: OrderDeps, orderId: string, userId: string, reason: string): Promise<OrderResult> {
@@ -104,10 +106,10 @@ export async function updateOrderStatus(deps: OrderDeps, orderId: string, status
   const text =
     status === "ready"
       ? o.fulfilment === "collection"
-        ? `📦 Your order *${o.orderNo}* is ready to collect at *${deps.shopName}*. Total ${formatPula(o.total)}.`
+        ? `📦 Your order *${o.orderNo}* is ready to collect at *${deps.shopName}*. Total ${formatMoney(o.total, deps.currency)}.`
         : `📦 Your order *${o.orderNo}* is packed and will be on its way soon.`
       : status === "out_for_delivery"
-        ? `🚚 Your order *${o.orderNo}* is on its way! Total to pay: ${formatPula(o.total)}.`
+        ? `🚚 Your order *${o.orderNo}* is on its way! Total to pay: ${formatMoney(o.total, deps.currency)}.`
         : `❌ Your order *${o.orderNo}* has been cancelled. Reply here if you have questions.`;
   await tellCustomer(deps, o, text);
   return { ok: true, order: o, message: `${o.orderNo} is now ${ORDER_STATUS_LABEL[o.status]}. ${o.customerName} has been told.` };
@@ -130,21 +132,21 @@ export async function completeOrder(deps: OrderDeps, orderId: string, userId: st
     console.error("order invoice pdf failed", sale.id, err);
   }
   if (o.customerWaId) {
-    await tellCustomer(deps, o, `🙏 Thank you for shopping with *${deps.shopName}*! Your invoice for order ${o.orderNo} is ${sale.invoiceNo} (${formatPula(sale.total)}).`);
-    if (pdf) await deps.sendFileTo(o.customerWaId, { data: pdf, filename: `${sale.invoiceNo}.pdf`, mimeType: "application/pdf" }, `${sale.invoiceNo} · ${formatPula(sale.total)}`);
+    await tellCustomer(deps, o, `🙏 Thank you for shopping with *${deps.shopName}*! Your invoice for order ${o.orderNo} is ${sale.invoiceNo} (${formatMoney(sale.total, deps.currency)}).`);
+    if (pdf) await deps.sendFileTo(o.customerWaId, { data: pdf, filename: `${sale.invoiceNo}.pdf`, mimeType: "application/pdf" }, `${sale.invoiceNo} · ${formatMoney(sale.total, deps.currency)}`);
   }
   return {
     ok: true,
     order: o,
-    message: `✅ ${o.orderNo} completed: invoice *${sale.invoiceNo}* (${formatPula(sale.total)})${o.customerWaId ? " sent to the customer" : ""}.`,
+    message: `✅ ${o.orderNo} completed: invoice *${sale.invoiceNo}* (${formatMoney(sale.total, deps.currency)})${o.customerWaId ? " sent to the customer" : ""}.`,
     invoice: { saleId: sale.id, invoiceNo: sale.invoiceNo, pdf },
   };
 }
 
 /** One-line description for staff lists. */
-export function orderLine(o: OrderInfo): string {
+export function orderLine(o: OrderInfo, cur: Currency): string {
   const where = o.fulfilment === "delivery" ? `🚚 ${o.deliveryArea ?? o.deliveryAddress ?? "delivery"}` : "🏪 collect";
-  return `*${o.orderNo}* · ${o.customerName} · ${formatPula(o.total)} · ${where} · ${ORDER_STATUS_LABEL[o.status]}`;
+  return `*${o.orderNo}* · ${o.customerName} · ${formatMoney(o.total, cur)} · ${where} · ${ORDER_STATUS_LABEL[o.status]}`;
 }
 
 /** Google Maps link for a shared location, or a search for the typed address. */
@@ -171,7 +173,7 @@ export async function assignDriver(deps: OrderDeps, orderId: string, driver: { u
     `👤 ${o.customerName}${o.customerWaId ? ` · +${o.customerWaId}` : ""}`,
     `📍 ${[o.deliveryArea, o.deliveryAddress].filter(Boolean).join(": ") || "Address: ask the customer"}`,
     ...(map ? [map] : []),
-    `💵 Collect *${formatPula(o.total)}* unless it's on account.`,
+    `💵 Collect *${formatMoney(o.total, deps.currency)}* unless it's on account.`,
   ].join("\n");
   const conv = await deps.repo.conversationFor(deps.businessId, driver.waId);
   const msg = alertMessage({ lastInboundAt: conv.lastInboundAt }, deps.now, deps.shopName, text, [

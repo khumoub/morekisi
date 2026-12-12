@@ -1,5 +1,6 @@
 import { Document, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import { country, currencyOf, methodName } from "@/lib/countries";
 
 /** Shape returned by the `invoice_data(sale_id)` and `quote_data(quote_id)` database functions. */
 export interface InvoiceData {
@@ -9,6 +10,8 @@ export interface InvoiceData {
   valid_until?: string;
   business: {
     name: string;
+    /** Country code; Botswana (Pula) when missing. */
+    country?: string | null;
     trading_name: string | null;
     address: string | null;
     phone: string | null;
@@ -36,9 +39,6 @@ export interface InvoiceData {
 export const PAYMENT_LABEL: Record<string, string> = {
   cash: "Cash",
   card: "Card",
-  orange_money: "Orange Money",
-  myzaka: "MyZaka",
-  smega: "Smega",
   eft: "EFT / bank transfer",
   credit: "On account (credit)",
   layby: "Lay-bye (paid in instalments)",
@@ -76,6 +76,7 @@ function qty(n: number) {
 
 export function InvoiceDocument({ data }: { data: InvoiceData }) {
   const { business: b, sale, customer, items } = data;
+  const cur = currencyOf(b.country);
   const isQuote = data.kind === "quote";
   const isPO = data.kind === "purchase_order";
   const isTaxInvoice = b.vat_registered && !isQuote && !isPO;
@@ -84,7 +85,7 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
     ? new Date(`${data.valid_until}T12:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
     : null;
   const date = new Date(sale.created_at).toLocaleString("en-GB", {
-    timeZone: "Africa/Gaborone",
+    timeZone: country(b.country).timezone,
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -133,7 +134,7 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
           ) : (
             <View style={s.box}>
               <Text style={s.label}>Payment</Text>
-              <Text>{sale.payment_method ? (PAYMENT_LABEL[sale.payment_method] ?? sale.payment_method) : "—"}</Text>
+              <Text>{sale.payment_method ? (PAYMENT_LABEL[sale.payment_method] ?? methodName(sale.payment_method, country(b.country))) : "—"}</Text>
             </View>
           )}
           <View style={s.box}>
@@ -153,8 +154,8 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
             <View key={i} style={s.tr} wrap={false}>
               <Text style={s.cDesc}>{it.description}</Text>
               <Text style={s.cQty}>{qty(Number(it.qty))}</Text>
-              <Text style={s.cPrice}>{formatPula(it.unit_price)}</Text>
-              <Text style={s.cTotal}>{formatPula(it.line_total)}</Text>
+              <Text style={s.cPrice}>{formatMoney(it.unit_price, cur)}</Text>
+              <Text style={s.cTotal}>{formatMoney(it.line_total, cur)}</Text>
             </View>
           ))}
         </View>
@@ -164,22 +165,22 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
             <>
               <View style={s.totalRow}>
                 <Text style={s.muted}>Subtotal (excl. VAT)</Text>
-                <Text>{formatPula(sale.subtotal_excl)}</Text>
+                <Text>{formatMoney(sale.subtotal_excl, cur)}</Text>
               </View>
               <View style={s.totalRow}>
                 <Text style={s.muted}>VAT {b.vat_rate_bp / 100}%</Text>
-                <Text>{formatPula(sale.vat_amount)}</Text>
+                <Text>{formatMoney(sale.vat_amount, cur)}</Text>
               </View>
             </>
           )}
           <View style={[s.totalRow, s.grand]}>
             <Text>Total</Text>
-            <Text>{formatPula(sale.total)}</Text>
+            <Text>{formatMoney(sale.total, cur)}</Text>
           </View>
           {data.balance_after !== null && (
             <View style={s.totalRow}>
               <Text style={s.muted}>Account balance now</Text>
-              <Text>{formatPula(data.balance_after)}</Text>
+              <Text>{formatMoney(data.balance_after, cur)}</Text>
             </View>
           )}
         </View>

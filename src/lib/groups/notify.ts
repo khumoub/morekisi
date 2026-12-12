@@ -7,6 +7,7 @@
 import { inServiceWindow, templateSafe } from "@/lib/engine/alerts";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { reminderText } from "./ledger";
+import type { Currency } from "@/lib/countries";
 
 export function groupReminder(
   r: { kind: "before" | "overdue"; dueOn: string; amount: number },
@@ -14,10 +15,10 @@ export function groupReminder(
   group: string,
   lastInboundAt: string | null,
   now: Date,
-  opts: { template?: string; free?: boolean } = {},
+  opts: { template?: string; free?: boolean; currency?: Currency } = {},
 ): OutboundMessage | null {
   const first = member.name.split(" ")[0] || "there";
-  const text = reminderText(r);
+  const text = reminderText(r, opts.currency);
   if (opts.free || inServiceWindow(lastInboundAt, now)) {
     return {
       type: "buttons",

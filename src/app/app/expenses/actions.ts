@@ -1,19 +1,21 @@
 "use server";
+import { ALL_MONEY_METHODS } from "@/lib/countries";
 import { redirect } from "next/navigation";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { isCategory } from "@/lib/expenses";
-import { formatPula, parsePula } from "@/lib/money";
+import { formatMoney, parseMoney } from "@/lib/money";
 import type { ActionResult } from "@/components/action-form";
 
-const METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "eft"];
+const METHODS: readonly string[] = ALL_MONEY_METHODS;
 const MAX_RECEIPT = 5 * 1024 * 1024;
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
 export async function addExpense(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await getSession();
-  const amount = parsePula(str(form, "amount"));
-  const vat = str(form, "vat") ? parsePula(str(form, "vat")) : 0;
+  const cur = current.currency;
+  const amount = parseMoney(str(form, "amount"), cur);
+  const vat = str(form, "vat") ? parseMoney(str(form, "vat"), cur) : 0;
   const category = str(form, "category");
   const description = str(form, "description");
   const method = str(form, "method");
@@ -54,7 +56,7 @@ export async function addExpense(_prev: ActionResult, form: FormData): Promise<A
     p_receipt: receiptId,
   });
   if (error) return { error: error.message };
-  redirect(`/app/expenses?month=${date.slice(0, 7)}&done=${encodeURIComponent(`${(data as { expense_no: string }).expense_no} saved: ${formatPula(amount)}.`)}`);
+  redirect(`/app/expenses?month=${date.slice(0, 7)}&done=${encodeURIComponent(`${(data as { expense_no: string }).expense_no} saved: ${formatMoney(amount, cur)}.`)}`);
 }
 
 export async function voidExpense(form: FormData): Promise<void> {

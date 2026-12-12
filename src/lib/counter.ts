@@ -1,3 +1,4 @@
+import { MOBILE_MONEY, moneyMethods, type Country, type MoneyMethod } from "@/lib/countries";
 /**
  * Counter sale screen: finding products by barcode / code / name, and the cart.
  * Pure functions, shared by the browser screen and the server action that saves the sale.
@@ -22,8 +23,11 @@ export interface CartLine {
   qty: number;
 }
 
-export const COUNTER_METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "eft", "credit"] as const;
-export type CounterMethod = (typeof COUNTER_METHODS)[number];
+export const COUNTER_METHODS = ["cash", "card", "eft", ...MOBILE_MONEY, "credit"] as const;
+export type CounterMethod = MoneyMethod | "credit";
+
+/** The buttons at the counter: cash, the country's mobile money, card, EFT, on account. */
+export const counterMethods = (c: Country): CounterMethod[] => [...moneyMethods(c), "credit"];
 
 /** What a scanner or a person typed, tidied: scanners can add spaces or a trailing newline. */
 export function normaliseCode(raw: string): string {

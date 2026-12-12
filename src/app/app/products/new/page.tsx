@@ -12,7 +12,7 @@ export default async function NewProductPage() {
     <>
       <PageHeader title={current.businessType === "services" ? "Add service" : current.businessType === "both" ? "Add product or service" : "Add product"} />
       <Card>
-        <ProductForm categories={categories} businessType={current.businessType} />
+        <ProductForm categories={categories} businessType={current.businessType} symbol={current.currency.symbol} />
       </Card>
     </>
   );

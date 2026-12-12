@@ -3,6 +3,8 @@ import { handleProofButton } from "./proofs";
 import type { Interpretation } from "@/lib/ai/intent";
 import { AiUnavailableError } from "@/lib/ai/provider";
 import type { Context } from "@/lib/engine/types";
+import { countryOf } from "@/lib/engine/currency";
+import { AMOUNT_PREFIX, METHOD_PATTERN, methodFromText, methodName, type Country } from "@/lib/countries";
 import { answerBalance, answerQuestion, answerReport, answerStockOrPrice } from "./answers";
 import { readReceipt, type ReceiptReading } from "@/lib/ai/receipt";
 import { guessCategory } from "@/lib/expenses";
@@ -73,9 +75,9 @@ export function parseCommand(text: string): Interpretation {
 
   if (/^(who owes( us)?|debtors|balances)$/.test(t)) return { ...NULL_FIELDS, intent: "customer_balance" };
   if (/^(orders|open orders|new orders|pending orders|any (new )?orders)$/.test(t)) return { ...NULL_FIELDS, intent: "list_orders" };
-  const lbPay = /^(lb[-\s]*\d+)\s+(?:paid\s+)?p?\s*([\d,]+(?:\.\d+)?)(k?)\s*(cash|card|eft|orange money|om|myzaka|smega)?$/.exec(t);
+  const lbPay = new RegExp(`^(lb[-\\s]*\\d+)\\s+(?:paid\\s+)?${AMOUNT_PREFIX}?\\s*([\\d,]+(?:\\.\\d+)?)(k?)\\s*(${METHOD_PATTERN})?$`).exec(t);
   if (lbPay) {
-    const method = lbPay[4] === "om" ? "orange_money" : lbPay[4] ? lbPay[4].replace(" ", "_") : null;
+    const method = lbPay[4] ? methodFromText(lbPay[4]) : null;
     return { ...NULL_FIELDS, intent: "layby_payment", layby_no: lbPay[1], amount: Number(lbPay[2].replace(/,/g, "")) * (lbPay[3] ? 1000 : 1), payment_method: method as Interpretation["payment_method"] };
   }
   const lbCollect = /^(lb[-\s]*\d+)\s+(collected|picked up)$/.exec(t);
@@ -95,7 +97,7 @@ export function parseCommand(text: string): Interpretation {
       reason: action !== "accept" && rest ? rest : null,
     };
   }
-  const orderStatus = /^(ord[-\s]*\d+)\s+(ready|out for delivery|delivered|collected)(?:[,\s]+(?:paid\s+)?(cash|card|eft|credit|orange money|myzaka|smega))?$/.exec(t);
+  const orderStatus = new RegExp(`^(ord[-\\s]*\\d+)\\s+(ready|out for delivery|delivered|collected)(?:[,\\s]+(?:paid\\s+)?(credit|${METHOD_PATTERN}))?$`).exec(t);
   if (orderStatus) {
     const [, no, status, paid] = orderStatus;
     return {
@@ -103,7 +105,7 @@ export function parseCommand(text: string): Interpretation {
       intent: "order_action",
       order_no: no,
       order_action: status === "ready" ? "ready" : status === "out for delivery" ? "out_for_delivery" : "delivered",
-      payment_method: paid ? (paid.replace(" ", "_") as Interpretation["payment_method"]) : null,
+      payment_method: paid ? (paid === "credit" ? "credit" : methodFromText(paid)) : null,
     };
   }
   const accepted = /^(?:quote\s*)?(qt-?\s*\d+)\s+accepted(?:[,\s]+(cash|card|credit|eft))?$/.exec(t);
@@ -142,10 +144,10 @@ export function parseCountItems(text: string): Interpretation["items"] | null {
   return items;
 }
 
-/** "cash 2,900 card 450 om 300 myzaka 50" → Pula amounts (mobile money added together). */
+/** "cash 2,900 card 450 om 300 myzaka 50" → amounts in the main unit (mobile money added together). */
 export function parseTakings(text: string): Interpretation["takings"] {
   const out = { cash: null as number | null, card: null as number | null, mobile: null as number | null };
-  const re = /(cash|card|swipe|eft|transfer|om|orange money|orange|myzaka|my zaka|smega|mobile money|mobile)\s*[:=-]?\s*p?\s*([\d,]+(?:\.\d+)?)(k?)/g;
+  const re = /(cash|card|swipe|eft|transfer|om|orange money|orange|myzaka|my zaka|smega|m-?pesa|mtn momo|mtn|momo|airtel money|airtel|ecocash|e-?wallet|easywallet|mpamba|mobile money|mobile)\s*[:=-]?\s*(?:p|n\$|r|k|us\$|\$|m|e|ksh|mk)?\s*([\d,]+(?:\.\d+)?)(k?)/g;
   let found = false;
   for (const m of text.toLowerCase().matchAll(re)) {
     found = true;
@@ -156,14 +158,16 @@ export function parseTakings(text: string): Interpretation["takings"] {
   return found ? out : null;
 }
 
-const HELP = (name: string, shop: string) =>
-  `Dumela ${name} 👋 I'm the *${shop}* back office. Just write to me normally, for example:\n\n` +
+const HELP = (name: string, shop: string, c: Country) => {
+  const mm = methodName(c.mobileMoney[0], c).toLowerCase();
+  return (
+  `${c.greeting} ${name} 👋 I'm the *${shop}* back office. Just write to me normally, for example:\n\n` +
   "• _sold 20 cement and 5 rebar 12mm to Kabelo on credit_\n" +
-  "• _Kabelo paid P500 orange money_\n" +
+  `• _Kabelo paid ${c.currency.symbol}500 ${mm}_\n` +
   "• _received 200 cement from Builders Depot at P78_\n" +
   "• _quote Tlotlo 100 bricks and 10 cement_ / _QT-00012 accepted, cash_\n" +
   "• _any new orders?_ / _accept ORD-00045_ / _ORD-00045 delivered, paid cash_\n" +
-  "• _cash up: cash 2900, card 450, orange money 300_\n" +
+  `• _cash up: cash 2900, card 450, ${mm} 300_\n` +
   "• _layby for Kabelo: 2 paint, deposit 500 cash_ / _LB-00001 paid 200 cash_ / _LB-00001 collected_\n" +
   "• _send 20 cement to Tlokweng_ (stock to another branch)\n" +
   "• _Kabelo redeems 200 points_ (loyalty points become account credit)\n" +
@@ -172,7 +176,9 @@ const HELP = (name: string, shop: string) =>
   "• _paid 350 for diesel, cash_ (or send a photo of the receipt)\n" +
   "• _how much rebar do we have?_ / _price of IBR sheets_\n" +
   "• _who owes us?_ / _sales today_ / _what sold best this month?_\n\n" +
-  "I always show you a summary to *Confirm* before saving anything. Send */shop* to see your WhatsApp shop as a customer.";
+  "I always show you a summary to *Confirm* before saving anything. Send */shop* to see your WhatsApp shop as a customer."
+  );
+};
 
 function messageText(ctx: Context): string | null {
   const c = ctx.message.content;
@@ -261,6 +267,7 @@ export async function handleOffice(ctx: Context): Promise<void> {
       const history = recent.slice(0, -1).map((m) => ({ from: m.direction === "in" ? ("staff" as const) : ("morekisi" as const), text: m.text }));
       it = await interpret(ctx.ai, {
         shopName: business.name,
+        country: countryOf(ctx),
         catalogue,
         history,
         pending: payload && !expired ? describePending(payload) : null,
@@ -351,7 +358,7 @@ export async function handleOffice(ctx: Context): Promise<void> {
       return;
 
     case "help":
-      await ctx.reply({ type: "text", text: HELP(user.name.split(" ")[0], business.name) });
+      await ctx.reply({ type: "text", text: HELP(user.name.split(" ")[0], business.name, countryOf(ctx)) });
       return;
 
     case "unclear":
@@ -373,7 +380,7 @@ async function handleReceiptPhoto(ctx: Context, mediaId: string, caption: string
   let reading: ReceiptReading | null = null;
   if (ctx.ai?.readsImages) {
     try {
-      reading = await readReceipt(ctx.ai, { shopName: ctx.business.name, image, caption });
+      reading = await readReceipt(ctx.ai, { shopName: ctx.business.name, image, caption, country: countryOf(ctx) });
     } catch (err) {
       console.error("receipt reading failed", err instanceof AiUnavailableError ? err.reason : err);
     }

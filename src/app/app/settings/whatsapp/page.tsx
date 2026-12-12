@@ -96,7 +96,7 @@ export default async function WhatsAppPage() {
                   <Input name="waba_id" defaultValue={account?.waba_id} inputMode="numeric" required />
                 </Field>
                 <Field label="The shop's WhatsApp number">
-                  <Input name="display_phone" defaultValue={account?.display_phone} placeholder="+267 71 234 567" required />
+                  <Input name="display_phone" defaultValue={account?.display_phone} placeholder={`+${current.country.dialCode} ${current.country.examplePhone.replace(/^0/, "")}`} required />
                 </Field>
                 <Field
                   label="Permanent access token"

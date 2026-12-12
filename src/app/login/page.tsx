@@ -3,7 +3,8 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { browserClient } from "@/lib/db/browser";
 import { toE164 } from "@/lib/phone";
-import { Button, Card, Field, Input, Notice } from "@/components/ui";
+import { COUNTRIES, COUNTRY_CODES, DEFAULT_COUNTRY, type CountryCode } from "@/lib/countries";
+import { Button, Card, Field, Input, Notice, Select } from "@/components/ui";
 
 /** Supabase errors are technical; show something a shop owner can act on. */
 function friendly(message: string) {
@@ -18,6 +19,7 @@ function LoginForm() {
   const next = useSearchParams().get("next") ?? "/app";
   const [step, setStep] = useState<"phone" | "code">("phone");
   const [phone, setPhone] = useState("");
+  const [dial, setDial] = useState<CountryCode>(DEFAULT_COUNTRY);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -25,8 +27,8 @@ function LoginForm() {
   async function sendCode(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const e164 = toE164(phone);
-    if (!e164) return setError("Enter a valid phone number, e.g. 71 234 567.");
+    const e164 = toE164(phone, COUNTRIES[dial]);
+    if (!e164) return setError(`Enter a valid phone number, e.g. ${COUNTRIES[dial].examplePhone}.`);
     setBusy(true);
     const { error } = await browserClient().auth.signInWithOtp({ phone: e164 });
     setBusy(false);
@@ -57,15 +59,24 @@ function LoginForm() {
       {step === "phone" ? (
         <form onSubmit={sendCode} className="space-y-4">
           <Field label="Your phone number" hint="We'll send a 6-digit code to your WhatsApp.">
-            <Input
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="71 234 567"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              autoFocus
-            />
+            <div className="flex gap-2">
+              <Select aria-label="Country code" value={dial} onChange={(e) => setDial(e.target.value as CountryCode)} className="w-28 shrink-0">
+                {COUNTRY_CODES.map((code) => (
+                  <option key={code} value={code}>
+                    {code} +{COUNTRIES[code].dialCode}
+                  </option>
+                ))}
+              </Select>
+              <Input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder={COUNTRIES[dial].examplePhone}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                autoFocus
+              />
+            </div>
           </Field>
           {error && <Notice tone="error">{error}</Notice>}
           <Button type="submit" disabled={busy} className="w-full">

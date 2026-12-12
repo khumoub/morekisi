@@ -5,6 +5,7 @@ import type { LlmProvider } from "@/lib/ai/provider";
 import type { InvoiceData } from "@/lib/pdf/invoice";
 import type { BookableStaff, Busy, SlotRules } from "@/lib/bookings/slots";
 import type { GroupRules, MemberPosition } from "@/lib/groups/ledger";
+import type { Country, MoneyMethod } from "@/lib/countries";
 
 /** Drivers only use WhatsApp, for the deliveries assigned to them. */
 export type Role = "owner" | "manager" | "staff" | "driver";
@@ -21,6 +22,8 @@ export interface Business {
   checkoutFlowId?: string | null;
   /** What the business sells: products (cart and orders), services (bookings) or both; or a savings group / burial society. */
   businessType?: BusinessType;
+  /** The business's country pack (currency, phone numbers, mobile money); Botswana when not given. */
+  country?: Country;
 }
 
 /** "group": a savings group (motshelo) or burial society; its customers are its members. */
@@ -198,7 +201,7 @@ export interface ShopProduct {
   available: number;
 }
 
-export type PaymentMethod = "cash" | "card" | "orange_money" | "myzaka" | "smega" | "eft" | "credit" | "layby" | "loyalty";
+export type PaymentMethod = MoneyMethod | "credit" | "layby" | "loyalty";
 
 export interface ShopSettings {
   vatRegistered: boolean;

@@ -12,6 +12,7 @@ import { localDate } from "@/lib/bookings/slots";
 import { NO_FACTS, matchTarget, proofFacts, proofWarnings } from "@/lib/payments/proof-match";
 import { proofAlert, proofReceivedText } from "@/lib/payments/proof-messages";
 import type { Context, Customer } from "@/lib/engine/types";
+import { countryOf, curOf } from "@/lib/engine/currency";
 
 const PAY_WORDS = /\b(paid|pay|payment|pop|proof|sent|send|transfer(red)?|deposit(ed)?|eft|orange\s*money|myzaka|smega|ewallet|e-wallet)\b/i;
 
@@ -28,7 +29,7 @@ export async function handleCustomerImage(ctx: Context, customer: Customer, medi
   let reading: ProofReading | null = null;
   if (ctx.ai?.readsImages) {
     try {
-      reading = await readPaymentProof(ctx.ai, { shopName: ctx.business.name, image, caption, today });
+      reading = await readPaymentProof(ctx.ai, { shopName: ctx.business.name, image, caption, today, country: countryOf(ctx) });
     } catch (err) {
       console.error("payment proof reading failed", err instanceof AiUnavailableError ? err.reason : err);
     }
@@ -44,19 +45,19 @@ export async function handleCustomerImage(ctx: Context, customer: Customer, medi
 
   const sha256 = createHash("sha256").update(image.data).digest("hex");
   const receiptId = await ctx.repo.saveReceipt(ctx.business.id, null, image.data, image.mimeType);
-  const facts = reading ? proofFacts(reading) : null;
+  const facts = reading ? proofFacts(reading, curOf(ctx)) : null;
   const target = matchTarget(targets, facts?.amount ?? null, `${caption ?? ""} ${facts?.reference ?? ""}`);
   const earlier = await ctx.repo.earlierProofs(ctx.business.id, facts?.reference ?? null, sha256);
   const warnings = [
     ...(reading ? [] : ["Not read automatically: look at the picture for the amount and reference."]),
     ...(reading && !reading.is_payment_proof ? ["This doesn't look like a payment confirmation."] : []),
-    ...proofWarnings({ facts: facts ?? NO_FACTS, target, today, paymentDetails: settings.paymentDetails, shopNames: settings.names, ...earlier }).filter(
+    ...proofWarnings({ facts: facts ?? NO_FACTS, target, today, paymentDetails: settings.paymentDetails, shopNames: settings.names, currency: curOf(ctx), ...earlier }).filter(
       (w) => reading || !w.startsWith("The amount couldn't"),
     ),
   ];
   const proof = await ctx.repo.createPaymentProof({ businessId: ctx.business.id, customerId: customer.id, receiptId, sha256, caption, facts, target, warnings });
 
-  await ctx.reply({ type: "text", text: proofReceivedText(proof) });
-  const alert = proofAlert(proof);
+  await ctx.reply({ type: "text", text: proofReceivedText(proof, curOf(ctx)) });
+  const alert = proofAlert(proof, countryOf(ctx));
   await alertStaff(ctx, { roles: ["owner", "manager"], text: alert.text, buttons: alert.buttons });
 }

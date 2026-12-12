@@ -1,4 +1,5 @@
 "use server";
+import { ALL_SALE_METHODS } from "@/lib/countries";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -6,13 +7,13 @@ import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
 import { findOrCreateCustomer } from "@/lib/customers/quick";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
 import { notifyJobCustomer, type JobNotifyResult } from "@/lib/jobs/service";
 import type { JobNotice } from "@/lib/jobs/notify";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
-const METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "eft", "credit"] as const;
+const METHODS = ALL_SALE_METHODS;
 const PHOTO_TYPES = /^image\/(jpeg|png|webp|heic)$/;
 const MAX_PHOTO = 5 * 1024 * 1024;
 const MAX_PHOTOS = 4;
@@ -56,7 +57,7 @@ export async function newJob(_prev: ActionResult, form: FormData): Promise<Actio
     if (!PHOTO_TYPES.test(f.type)) return { error: `${f.name} isn't a photo (use JPG, PNG, WebP or HEIC).` };
   }
 
-  const customer = await findOrCreateCustomer(db, biz, str(form, "customer_name"), str(form, "customer_phone"));
+  const customer = await findOrCreateCustomer(db, biz, str(form, "customer_name"), str(form, "customer_phone"), current.country);
   if ("error" in customer) return { error: customer.error };
 
   const { data, error } = await admin.rpc("create_job_card", {
@@ -109,13 +110,13 @@ export async function addJobLine(_prev: ActionResult, form: FormData): Promise<A
     const { data: p } = await db.from("products").select("id, name, sell_price").eq("business_id", own.current.businessId).eq("id", productId).maybeSingle();
     if (!p) return { error: "Part not found." };
     const priceText = str(form, "unit_price");
-    const price = priceText ? parsePula(priceText) : Number(p.sell_price);
+    const price = priceText ? parseMoney(priceText, own.current.currency) : Number(p.sell_price);
     if (price === null || price < 0) return { error: "Enter a valid price, e.g. 450 or 450.00." };
     const { error } = await admin.from("job_card_lines").insert({ job_id: own.job.id, kind: "part", product_id: p.id, description: p.name, qty, unit_price: price });
     if (error) return { error: error.message };
   } else if (kind === "labour") {
     const description = str(form, "description").slice(0, 200) || "Labour";
-    const price = parsePula(str(form, "amount"));
+    const price = parseMoney(str(form, "amount"), own.current.currency);
     if (price === null || price < 0) return { error: "Enter the labour amount, e.g. 300." };
     const { error } = await admin.from("job_card_lines").insert({ job_id: own.job.id, kind: "labour", description, qty, unit_price: price });
     if (error) return { error: error.message };

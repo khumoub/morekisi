@@ -1,13 +1,16 @@
+import { countryOf, curOf } from "@/lib/engine/currency";
 import { notifyBackInStock } from "@/lib/store/back-in-stock";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { Context, PaymentMethod, ProductMatch } from "@/lib/engine/types";
 import { alertStaff } from "@/lib/engine/alerts";
 import { clearWinner } from "@/lib/engine/matching";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
 import { CATEGORY_LABEL, guessCategory, isCategory, type ExpenseCategory } from "@/lib/expenses";
 import type { ReceiptReading } from "@/lib/ai/receipt";
 import { renderInvoicePdf, type InvoiceData } from "@/lib/pdf/invoice";
-import { fmtQty, formatPula, grandTotal, lineTotal, METHOD_LABEL, vatIncluded } from "./format";
+import { fmtQty, grandTotal, lineTotal, vatIncluded } from "./format";
+import { formatMoney } from "@/lib/money";
+import { AMOUNT_PREFIX, AMOUNT_SUFFIX, METHOD_WORDS, methodName, walletNames, type Currency } from "@/lib/countries";
 
 /**
  * Write actions over WhatsApp: record_sale, record_payment, stock_in.
@@ -185,7 +188,7 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
   if (it.intent === "record_payment") {
     const amount = toThebe(it.amount);
     if (!amount || amount <= 0) {
-      await ctx.reply({ type: "text", text: "How much was paid? For example: *Kabelo paid P500 Orange Money*" });
+      await ctx.reply({ type: "text", text: `How much was paid? For example: *Kabelo paid ${curOf(ctx).symbol}500 ${walletNames(countryOf(ctx))[0]}*` });
       return;
     }
     const method = it.payment_method && it.payment_method !== "credit" ? it.payment_method : "cash";
@@ -223,7 +226,7 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
     }
     if (it.intent === "layby_collect") {
       if (l.status !== "paid") {
-        await ctx.reply({ type: "text", text: `${l.laybyNo} isn't fully paid yet: ${formatPula(l.total - l.paid)} still owed.` });
+        await ctx.reply({ type: "text", text: `${l.laybyNo} isn't fully paid yet: ${formatMoney(l.total - l.paid, curOf(ctx))} still owed.` });
         return;
       }
       await advance(ctx, { kind: "layby_collect", laybyId: l.id, laybyNo: l.laybyNo });
@@ -239,7 +242,7 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
       return;
     }
     if (amount > l.total - l.paid) {
-      await ctx.reply({ type: "text", text: `Only ${formatPula(l.total - l.paid)} is still owed on ${l.laybyNo}.` });
+      await ctx.reply({ type: "text", text: `Only ${formatMoney(l.total - l.paid, curOf(ctx))} is still owed on ${l.laybyNo}.` });
       return;
     }
     await advance(ctx, { kind: "layby_pay", laybyId: l.id, laybyNo: l.laybyNo, amount, method: it.payment_method && it.payment_method !== "credit" ? it.payment_method : "cash" });
@@ -251,7 +254,7 @@ export async function startDraft(ctx: Context, it: Interpretation): Promise<void
     if (!t || (t.cash === null && t.card === null && t.mobile === null)) {
       await ctx.reply({
         type: "text",
-        text: "🧮 Count the till, then send the totals in one message, for example:\n\n*cash up: cash 2,900, card 450, orange money 300*\n\n(mobile money = Orange Money + MyZaka + Smega together)",
+        text: `🧮 Count the till, then send the totals in one message, for example:\n\n*cash up: cash 2,900, card 450, ${walletNames(countryOf(ctx))[0].toLowerCase()} 300*\n\n(mobile money = ${walletNames(countryOf(ctx)).join(" + ")} together)`,
       });
       return;
     }
@@ -357,18 +360,11 @@ export function receiptDate(read: string | null, today: string): string {
   return ageDays >= 0 && ageDays <= 366 ? read : today;
 }
 
-const EXPENSE_METHODS: [RegExp, ExpenseMethod][] = [
-  [/\b(cash)\b/, "cash"],
-  [/\b(card|swipe)\b/, "card"],
-  [/\b(eft|transfer|bank)\b/, "eft"],
-  [/\b(om|orange money)\b/, "orange_money"],
-  [/\b(myzaka|my zaka)\b/, "myzaka"],
-  [/\b(smega)\b/, "smega"],
-];
+const EXPENSE_METHODS: [RegExp, ExpenseMethod][] = METHOD_WORDS.map(([words, method]) => [new RegExp(`\\b(${words})\\b`), method]);
 
-/** "350 diesel cash" / "P1,200 rent eft" → amount (thebe), description, method. */
+/** "350 diesel cash" / "P1,200 rent eft" → amount (smallest unit), description, method. */
 export function parseExpenseDetails(text: string): { amount: number; description: string | null; method: ExpenseMethod | null } | null {
-  const m = /^\s*(?:p|bwp)?\s*([\d,]+(?:\.\d{1,2})?)(k?)\b\s*(?:pula)?[\s,.-]*(.*)$/i.exec(text);
+  const m = new RegExp(`^\\s*${AMOUNT_PREFIX}?\\s*([\\d,]+(?:\\.\\d{1,2})?)(k?)\\b\\s*${AMOUNT_SUFFIX}?[\\s,.-]*(.*)$`, "i").exec(text);
   if (!m) return null;
   const amount = Math.round(Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1) * 100);
   if (!(amount > 0)) return null;
@@ -440,7 +436,7 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
         type: "list",
         body: `Which one do you mean by *${line.text}*?`,
         button: "Choose product",
-        sections: [{ rows: options.map((o, n) => ({ id: `pick:${n}`, title: o.name, description: `${formatPula(o.price)} / ${o.unit}` })) }],
+        sections: [{ rows: options.map((o, n) => ({ id: `pick:${n}`, title: o.name, description: `${formatMoney(o.price, curOf(ctx))} / ${o.unit}` })) }],
       });
       return;
     }
@@ -495,12 +491,12 @@ export async function advance(ctx: Context, draft: Draft): Promise<void> {
         if (l.unitPrice === null || !l.product || l.unitPrice >= l.product.price) continue;
         const discountBp = ((l.product.price - l.unitPrice) / l.product.price) * 10000;
         if (discountBp > settings.maxDiscountBp) {
-          reasons.push(`${formatPula(l.unitPrice)} for ${l.product.name} is more than ${settings.maxDiscountBp / 100}% below ${formatPula(l.product.price)}`);
+          reasons.push(`${formatMoney(l.unitPrice, curOf(ctx))} for ${l.product.name} is more than ${settings.maxDiscountBp / 100}% below ${formatMoney(l.product.price, curOf(ctx))}`);
         }
       }
       if (draft.kind === "sale" && draft.method === "credit" && settings.creditApprovalLimit > 0) {
         const total = grandTotal(draft.lines.reduce((t, l) => t + lineTotal(l.qty, l.unitPrice ?? l.product!.price), 0), settings);
-        if (total > settings.creditApprovalLimit) reasons.push(`credit sale of ${formatPula(total)} is above the ${formatPula(settings.creditApprovalLimit)} limit`);
+        if (total > settings.creditApprovalLimit) reasons.push(`credit sale of ${formatMoney(total, curOf(ctx))} is above the ${formatMoney(settings.creditApprovalLimit, curOf(ctx))} limit`);
       }
     }
     draft.approvalReason = reasons.length ? reasons.join("; ") : undefined;
@@ -587,7 +583,7 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     const who = draft.customer?.name ?? "Cash customer";
     const lines = draft.lines.map((l) => {
       const price = l.unitPrice ?? l.product!.price;
-      return `${fmtQty(l.qty)} × ${l.product!.name} @ ${formatPula(price)} = ${formatPula(lineTotal(l.qty, price))}`;
+      return `${fmtQty(l.qty)} × ${l.product!.name} @ ${formatMoney(price, curOf(ctx))} = ${formatMoney(lineTotal(l.qty, price), curOf(ctx))}`;
     });
     const itemsTotal = draft.lines.reduce((t, l) => t + lineTotal(l.qty, l.unitPrice ?? l.product!.price), 0);
     const total = grandTotal(itemsTotal, settings);
@@ -605,16 +601,16 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
       const after = balance + total;
       const over = creditLimit > 0 && after > creditLimit;
       notes.push(
-        `${over ? "⚠️" : "💳"} ${draft.customer.name}'s balance will be ${formatPula(after)}${creditLimit > 0 ? ` (limit ${formatPula(creditLimit)})` : ""}${over ? " — over the limit" : ""}`,
+        `${over ? "⚠️" : "💳"} ${draft.customer.name}'s balance will be ${formatMoney(after, curOf(ctx))}${creditLimit > 0 ? ` (limit ${formatMoney(creditLimit, curOf(ctx))})` : ""}${over ? " — over the limit" : ""}`,
       );
     }
-    const method = `Payment: ${METHOD_LABEL[draft.method]}${draft.methodDefaulted ? ' _(say "credit", "card" or "orange money" to change)_' : ""}`;
+    const method = `Payment: ${methodName(draft.method, countryOf(ctx))}${draft.methodDefaulted ? ` _(say "credit", "card" or "${methodName(countryOf(ctx).mobileMoney[0], countryOf(ctx)).toLowerCase()}" to change)_` : ""}`;
     return [
       `🧾 *Sale — ${who}*`,
       "",
       ...lines,
       "",
-      `*Total ${formatPula(total)}*${vat ? ` (incl. VAT ${formatPula(vat)})` : ""}`,
+      `*Total ${formatMoney(total, curOf(ctx))}*${vat ? ` (incl. VAT ${formatMoney(vat, curOf(ctx))})` : ""}`,
       method,
       ...(notes.length ? ["", ...notes] : []),
     ].join("\n");
@@ -625,9 +621,9 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     return [
       `💵 *Payment received — ${draft.customer!.name}*`,
       "",
-      `Amount: *${formatPula(draft.amount)}*`,
-      `Method: ${METHOD_LABEL[draft.method]}`,
-      `Balance: ${formatPula(balance)} → *${formatPula(balance - draft.amount)}*`,
+      `Amount: *${formatMoney(draft.amount, curOf(ctx))}*`,
+      `Method: ${methodName(draft.method, countryOf(ctx))}`,
+      `Balance: ${formatMoney(balance, curOf(ctx))} → *${formatMoney(balance - draft.amount, curOf(ctx))}*`,
       ...(draft.amount > balance ? ["", "⚠️ This is more than they owe; the extra stays as credit on their account."] : []),
     ].join("\n");
   }
@@ -648,8 +644,8 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
       `⭐ *Redeem points: ${draft.customer!.name}*`,
       "",
       `Points: ${lp.points} → ${lp.points - draft.points!}`,
-      `Credit to their account: *${formatPula(value)}*`,
-      `Account: ${bal.balance > 0 ? `owes ${formatPula(bal.balance)}` : bal.balance < 0 ? `${formatPula(-bal.balance)} credit` : "nothing owed"} → ${after > 0 ? `owes ${formatPula(after)}` : after < 0 ? `*${formatPula(-after)} credit*` : "nothing owed"}`,
+      `Credit to their account: *${formatMoney(value, curOf(ctx))}*`,
+      `Account: ${bal.balance > 0 ? `owes ${formatMoney(bal.balance, curOf(ctx))}` : bal.balance < 0 ? `${formatMoney(-bal.balance, curOf(ctx))} credit` : "nothing owed"} → ${after > 0 ? `owes ${formatMoney(after, curOf(ctx))}` : after < 0 ? `*${formatMoney(-after, curOf(ctx))} credit*` : "nothing owed"}`,
       ...(after < 0 ? ["", "To use the credit now, record their purchase *on credit*."] : []),
     ].join("\n");
   }
@@ -681,10 +677,10 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
       "",
       ...draft.lines.map((l) => {
         const price = l.unitPrice ?? l.product!.price;
-        return `${fmtQty(l.qty)} × ${l.product!.name} @ ${formatPula(price)} = ${formatPula(lineTotal(l.qty, price))}`;
+        return `${fmtQty(l.qty)} × ${l.product!.name} @ ${formatMoney(price, curOf(ctx))} = ${formatMoney(lineTotal(l.qty, price), curOf(ctx))}`;
       }),
       "",
-      `*Total ${formatPula(grandTotal(itemsTotal, settings))}*${vat ? ` (incl. VAT ${formatPula(vat)})` : ""}`,
+      `*Total ${formatMoney(grandTotal(itemsTotal, settings), curOf(ctx))}*${vat ? ` (incl. VAT ${formatMoney(vat, curOf(ctx))})` : ""}`,
       "Valid for 14 days. Stock is not reserved.",
       ...(draft.customer?.isNew ? ["", `👤 *${draft.customer.name}* isn't a customer yet; they'll be added if they buy on credit.`] : []),
     ].join("\n");
@@ -696,11 +692,11 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     return [
       `🗓️ *Lay-bye — ${draft.customer?.name}*`,
       "",
-      ...draft.lines.map((l) => `${fmtQty(l.qty)} × ${l.product!.name} @ ${formatPula(l.unitPrice ?? l.product!.price)}`),
+      ...draft.lines.map((l) => `${fmtQty(l.qty)} × ${l.product!.name} @ ${formatMoney(l.unitPrice ?? l.product!.price, curOf(ctx))}`),
       "",
-      `*Total ${formatPula(total)}*`,
-      `Deposit now: ${formatPula(draft.deposit)}${draft.deposit ? ` (${METHOD_LABEL[draft.method]})` : ""}`,
-      `Balance to pay: ${formatPula(total - draft.deposit)} within 90 days`,
+      `*Total ${formatMoney(total, curOf(ctx))}*`,
+      `Deposit now: ${formatMoney(draft.deposit, curOf(ctx))}${draft.deposit ? ` (${methodName(draft.method, countryOf(ctx))})` : ""}`,
+      `Balance to pay: ${formatMoney(total - draft.deposit, curOf(ctx))} within 90 days`,
       "The goods are set aside until it's paid and collected.",
       ...(draft.customer?.isNew ? ["", `👤 New customer *${draft.customer.name}* will be added`] : []),
     ].join("\n");
@@ -709,14 +705,14 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
   if (draft.kind === "layby_pay" || draft.kind === "layby_collect") {
     const l = (await repo.findLayby(business.id, draft.laybyNo))!;
     if (draft.kind === "layby_collect") {
-      return [`📦 *${l.laybyNo} collected — ${l.customerName}*`, "", ...l.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`), "", `Fully paid: ${formatPula(l.total)}. Confirm to hand over the goods and issue the invoice.`].join("\n");
+      return [`📦 *${l.laybyNo} collected — ${l.customerName}*`, "", ...l.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`), "", `Fully paid: ${formatMoney(l.total, curOf(ctx))}. Confirm to hand over the goods and issue the invoice.`].join("\n");
     }
     return [
       `💵 *Lay-bye payment — ${l.laybyNo} (${l.customerName})*`,
       "",
-      `Amount: *${formatPula(draft.amount)}* (${METHOD_LABEL[draft.method]})`,
-      `Paid so far: ${formatPula(l.paid)} → *${formatPula(l.paid + draft.amount)}* of ${formatPula(l.total)}`,
-      l.paid + draft.amount >= l.total ? "🎉 This completes the lay-bye. The customer can collect." : `Still owed after this: ${formatPula(l.total - l.paid - draft.amount)}`,
+      `Amount: *${formatMoney(draft.amount, curOf(ctx))}* (${methodName(draft.method, countryOf(ctx))})`,
+      `Paid so far: ${formatMoney(l.paid, curOf(ctx))} → *${formatMoney(l.paid + draft.amount, curOf(ctx))}* of ${formatMoney(l.total, curOf(ctx))}`,
+      l.paid + draft.amount >= l.total ? "🎉 This completes the lay-bye. The customer can collect." : `Still owed after this: ${formatMoney(l.total - l.paid - draft.amount, curOf(ctx))}`,
     ].join("\n");
   }
 
@@ -724,11 +720,11 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     return [
       `💸 *Expense: ${draft.description}*`,
       "",
-      `Amount: *${formatPula(draft.amount)}*${draft.vat ? ` (VAT ${formatPula(draft.vat)})` : ""}`,
+      `Amount: *${formatMoney(draft.amount, curOf(ctx))}*${draft.vat ? ` (VAT ${formatMoney(draft.vat, curOf(ctx))})` : ""}`,
       `Category: ${CATEGORY_LABEL[draft.category]}`,
       ...(draft.payee ? [`Paid to: ${draft.payee}`] : []),
       `Date: ${draft.date}`,
-      `Paid with: ${METHOD_LABEL[draft.method]}${draft.methodDefaulted ? ' _(not cash? send e.g. "paid by card" again with the amount)_' : ""}`,
+      `Paid with: ${methodName(draft.method, countryOf(ctx))}${draft.methodDefaulted ? ' _(not cash? send e.g. "paid by card" again with the amount)_' : ""}`,
       ...(draft.receiptId ? ["📎 Receipt photo attached"] : []),
     ].join("\n");
   }
@@ -737,10 +733,10 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     return [
       `🧮 *Cash-up for ${draft.date}*`,
       "",
-      `Cash: ${formatPula(draft.cash)}`,
-      `Card / EFT: ${formatPula(draft.card)}`,
-      `Mobile money: ${formatPula(draft.mobile)}`,
-      `*Declared ${formatPula(draft.cash + draft.card + draft.mobile)}*`,
+      `Cash: ${formatMoney(draft.cash, curOf(ctx))}`,
+      `Card / EFT: ${formatMoney(draft.card, curOf(ctx))}`,
+      `Mobile money: ${formatMoney(draft.mobile, curOf(ctx))}`,
+      `*Declared ${formatMoney(draft.cash + draft.card + draft.mobile, curOf(ctx))}*`,
       "",
       "Confirm to compare with today's recorded sales and payments.",
     ].join("\n");
@@ -754,16 +750,16 @@ async function summarise(ctx: Context, draft: Draft): Promise<string> {
     return [
       `🧾 *Sale from ${q.quoteNo}${q.customerName ? ` — ${q.customerName}` : ""}*`,
       "",
-      ...q.items.map((i) => `${fmtQty(i.qty)} × ${i.description} @ ${formatPula(i.unitPrice)} = ${formatPula(i.lineTotal)}`),
+      ...q.items.map((i) => `${fmtQty(i.qty)} × ${i.description} @ ${formatMoney(i.unitPrice, curOf(ctx))} = ${formatMoney(i.lineTotal, curOf(ctx))}`),
       "",
-      `*Total ${formatPula(q.total)}* (quoted prices)`,
-      `Payment: ${METHOD_LABEL[draft.method]}${draft.methodDefaulted ? ' _(say "credit", "card" or "orange money" to change)_' : ""}`,
+      `*Total ${formatMoney(q.total, curOf(ctx))}* (quoted prices)`,
+      `Payment: ${methodName(draft.method, countryOf(ctx))}${draft.methodDefaulted ? ` _(say "credit", "card" or "${methodName(countryOf(ctx).mobileMoney[0], countryOf(ctx)).toLowerCase()}" to change)_` : ""}`,
       ...(notes.length ? ["", ...notes] : []),
     ].join("\n");
   }
 
   const lines = draft.lines.map(
-    (l) => `+${fmtQty(l.qty)} ${l.product!.unit} ${l.product!.name}${l.unitPrice !== null ? ` @ ${formatPula(l.unitPrice)} cost` : ""}`,
+    (l) => `+${fmtQty(l.qty)} ${l.product!.unit} ${l.product!.name}${l.unitPrice !== null ? ` @ ${formatMoney(l.unitPrice, curOf(ctx))} cost` : ""}`,
   );
   return [`📦 *Stock received${draft.supplier ? ` from ${draft.supplier}` : ""}*`, "", ...lines].join("\n");
 }
@@ -845,7 +841,7 @@ export async function continuePending(ctx: Context, payload: PendingPayload, exp
     }
 
     case "need_customer":
-      if (!text || !("customer" in draft) || text.length > 60 || looksLikeAmount(text)) return false;
+      if (!text || !("customer" in draft) || text.length > 60 || looksLikeAmount(text, curOf(ctx))) return false;
       draft.customer = { text, id: null, name: null, isNew: false };
       await advance(ctx, draft);
       return true;
@@ -994,14 +990,14 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
         items: draft.lines.map((l) => ({ productId: l.product!.id, qty: l.qty, unitPrice: l.unitPrice })),
       });
 
-      const pdfSent = await sendPdf(ctx, () => repo.invoiceData(sale.id), `${sale.invoiceNo}.pdf`, `${sale.invoiceNo} · ${formatPula(sale.total)}`);
+      const pdfSent = await sendPdf(ctx, () => repo.invoiceData(sale.id), `${sale.invoiceNo}.pdf`, `${sale.invoiceNo} · ${formatMoney(sale.total, curOf(ctx))}`);
 
       const levels = await repo.stockLevels(draft.lines.map((l) => l.product!.id));
       const low = levels.filter((s) => s.lowStock).map((s) => `⚠️ ${s.name} is down to ${fmtQty(s.available)} ${s.unit} (reorder level ${fmtQty(s.reorderLevel)})`);
       await ctx.reply({
         type: "text",
         text: [
-          `✅ Saved as *${sale.invoiceNo}*: ${formatPula(sale.total)}.`,
+          `✅ Saved as *${sale.invoiceNo}*: ${formatMoney(sale.total, curOf(ctx))}.`,
           ...(pdfSent ? [] : ["The invoice PDF couldn't be created right now, but the sale is saved."]),
           ...low,
         ].join("\n"),
@@ -1020,7 +1016,7 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
       const { balance } = await repo.customerBalance(draft.customer!.id!);
       await ctx.reply({
         type: "text",
-        text: `✅ Payment saved (*${receiptNo}*): ${formatPula(draft.amount)} from ${draft.customer!.name}. Balance now *${formatPula(balance)}*.`,
+        text: `✅ Payment saved (*${receiptNo}*): ${formatMoney(draft.amount, curOf(ctx))} from ${draft.customer!.name}. Balance now *${formatMoney(balance, curOf(ctx))}*.`,
       });
       return;
     }
@@ -1036,11 +1032,11 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
         deposit: draft.deposit,
         method: draft.method,
       });
-      await ctx.reply({ type: "text", text: `✅ Lay-bye *${l.laybyNo}* saved for ${l.customerName}: ${formatPula(l.total)}, paid ${formatPula(l.paid)}, owing ${formatPula(l.total - l.paid)} by ${l.dueDate}. Goods are set aside.\nRecord payments with *${l.laybyNo} paid 200 cash*.` });
+      await ctx.reply({ type: "text", text: `✅ Lay-bye *${l.laybyNo}* saved for ${l.customerName}: ${formatMoney(l.total, curOf(ctx))}, paid ${formatMoney(l.paid, curOf(ctx))}, owing ${formatMoney(l.total - l.paid, curOf(ctx))} by ${l.dueDate}. Goods are set aside.\nRecord payments with *${l.laybyNo} paid 200 cash*.` });
       if (l.customerWaId) {
         await ctx.sendTo(l.customerWaId, {
           type: "text",
-          text: `🗓️ Your lay-bye *${l.laybyNo}* at *${business.name}* is set up.\n${l.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`).join("\n")}\nTotal ${formatPula(l.total)} · paid ${formatPula(l.paid)} · balance ${formatPula(l.total - l.paid)} by ${l.dueDate}.\nWe're keeping the goods for you. 🙏${await laybyPayLine(ctx, l)}`,
+          text: `🗓️ Your lay-bye *${l.laybyNo}* at *${business.name}* is set up.\n${l.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`).join("\n")}\nTotal ${formatMoney(l.total, curOf(ctx))} · paid ${formatMoney(l.paid, curOf(ctx))} · balance ${formatMoney(l.total - l.paid, curOf(ctx))} by ${l.dueDate}.\nWe're keeping the goods for you. 🙏${await laybyPayLine(ctx, l)}`,
         });
       }
       return;
@@ -1049,13 +1045,13 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
     if (draft.kind === "layby_pay") {
       const { receiptNo, layby: l } = await repo.laybyPay(draft.laybyId, userId, draft.amount, draft.method);
       const done = l.status === "paid";
-      await ctx.reply({ type: "text", text: `✅ ${receiptNo}: ${formatPula(draft.amount)} on ${l.laybyNo}. ${done ? "🎉 Fully paid: ready to collect." : `Still owed: ${formatPula(l.total - l.paid)}.`}` });
+      await ctx.reply({ type: "text", text: `✅ ${receiptNo}: ${formatMoney(draft.amount, curOf(ctx))} on ${l.laybyNo}. ${done ? "🎉 Fully paid: ready to collect." : `Still owed: ${formatMoney(l.total - l.paid, curOf(ctx))}.`}` });
       if (l.customerWaId) {
         await ctx.sendTo(l.customerWaId, {
           type: "text",
           text: done
-            ? `🎉 Your lay-bye *${l.laybyNo}* is fully paid (${formatPula(l.total)}). Your goods are ready to collect at *${business.name}*!`
-            : `🙏 Thank you! ${formatPula(draft.amount)} received for lay-bye *${l.laybyNo}* (receipt ${receiptNo}). Balance: ${formatPula(l.total - l.paid)}.`,
+            ? `🎉 Your lay-bye *${l.laybyNo}* is fully paid (${formatMoney(l.total, curOf(ctx))}). Your goods are ready to collect at *${business.name}*!`
+            : `🙏 Thank you! ${formatMoney(draft.amount, curOf(ctx))} received for lay-bye *${l.laybyNo}* (receipt ${receiptNo}). Balance: ${formatMoney(l.total - l.paid, curOf(ctx))}.`,
         });
       }
       return;
@@ -1063,8 +1059,8 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
 
     if (draft.kind === "layby_collect") {
       const sale = await repo.collectLayby(draft.laybyId, userId);
-      const pdfSent = await sendPdf(ctx, () => repo.invoiceData(sale.id), `${sale.invoiceNo}.pdf`, `${sale.invoiceNo} · ${formatPula(sale.total)}`);
-      await ctx.reply({ type: "text", text: `✅ ${draft.laybyNo} collected. Invoice *${sale.invoiceNo}* (${formatPula(sale.total)})${pdfSent ? "" : ": the PDF couldn't be created right now"}.` });
+      const pdfSent = await sendPdf(ctx, () => repo.invoiceData(sale.id), `${sale.invoiceNo}.pdf`, `${sale.invoiceNo} · ${formatMoney(sale.total, curOf(ctx))}`);
+      await ctx.reply({ type: "text", text: `✅ ${draft.laybyNo} collected. Invoice *${sale.invoiceNo}* (${formatMoney(sale.total, curOf(ctx))})${pdfSent ? "" : ": the PDF couldn't be created right now"}.` });
       return;
     }
 
@@ -1081,12 +1077,12 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
         method: draft.method,
         receiptId: draft.receiptId,
       });
-      await ctx.reply({ type: "text", text: `✅ Expense *${e.expenseNo}* saved: ${formatPula(draft.amount)} for ${draft.description.toLowerCase()} (${CATEGORY_LABEL[draft.category]}).` });
+      await ctx.reply({ type: "text", text: `✅ Expense *${e.expenseNo}* saved: ${formatMoney(draft.amount, curOf(ctx))} for ${draft.description.toLowerCase()} (${CATEGORY_LABEL[draft.category]}).` });
       if (ctx.party.user.role === "staff") {
         await alertStaff(ctx, {
           roles: ["owner", "manager"],
           exceptUserId: userId,
-          text: `💸 ${ctx.party.user.name} recorded expense ${e.expenseNo}: ${formatPula(draft.amount)}, ${draft.description} (${METHOD_LABEL[draft.method]})${draft.receiptId ? ", receipt attached" : ""}.`,
+          text: `💸 ${ctx.party.user.name} recorded expense ${e.expenseNo}: ${formatMoney(draft.amount, curOf(ctx))}, ${draft.description} (${methodName(draft.method, countryOf(ctx))})${draft.receiptId ? ", receipt attached" : ""}.`,
         });
       }
       return;
@@ -1095,9 +1091,9 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
     if (draft.kind === "cash_up") {
       const r = await repo.submitCashUp({ businessId: business.id, userId, date: draft.date, cash: draft.cash, card: draft.card, mobile: draft.mobile, notes: null });
       const line = (label: string, declared: number, expected: number) =>
-        `${label}: ${formatPula(declared)} (expected ${formatPula(expected)})${declared !== expected ? (declared < expected ? " ⚠️ short" : " ⬆️ over") : " ✅"}`;
+        `${label}: ${formatMoney(declared, curOf(ctx))} (expected ${formatMoney(expected, curOf(ctx))})${declared !== expected ? (declared < expected ? " ⚠️ short" : " ⬆️ over") : " ✅"}`;
       const verdict =
-        r.difference === 0 ? "✅ Everything balances." : r.difference < 0 ? `⚠️ *${formatPula(-r.difference)} short.*` : `⬆️ *${formatPula(r.difference)} over.*`;
+        r.difference === 0 ? "✅ Everything balances." : r.difference < 0 ? `⚠️ *${formatMoney(-r.difference, curOf(ctx))} short.*` : `⬆️ *${formatMoney(r.difference, curOf(ctx))} over.*`;
       await ctx.reply({
         type: "text",
         text: [
@@ -1114,7 +1110,7 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
         await alertStaff(ctx, {
           roles: ["owner", "manager"],
           exceptUserId: userId,
-          text: `🧮 Cash-up by ${ctx.party.user.name} for ${draft.date}: ${verdict.replace(/\*/g, "")} Declared ${formatPula(draft.cash + draft.card + draft.mobile)}, expected ${formatPula(r.expectedCash + r.expectedCard + r.expectedMobile)}.`,
+          text: `🧮 Cash-up by ${ctx.party.user.name} for ${draft.date}: ${verdict.replace(/\*/g, "")} Declared ${formatMoney(draft.cash + draft.card + draft.mobile, curOf(ctx))}, expected ${formatMoney(r.expectedCash + r.expectedCard + r.expectedMobile, curOf(ctx))}.`,
         });
       }
       return;
@@ -1138,11 +1134,11 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
 
     if (draft.kind === "redeem") {
       const r = await repo.redeemPoints({ businessId: business.id, userId, customerId: draft.customer!.id!, points: draft.points! });
-      await ctx.reply({ type: "text", text: `✅ ${draft.points} points redeemed for *${draft.customer!.name}*: ${formatPula(r.value)} credited (${r.receiptNo}). ${r.pointsLeft} points left.` });
+      await ctx.reply({ type: "text", text: `✅ ${draft.points} points redeemed for *${draft.customer!.name}*: ${formatMoney(r.value, curOf(ctx))} credited (${r.receiptNo}). ${r.pointsLeft} points left.` });
       if (r.customerWaId) {
         await ctx.sendTo(r.customerWaId, {
           type: "text",
-          text: `⭐ You used ${draft.points} loyalty points at ${business.name}: *${formatPula(r.value)}* has been added to your account. You have ${r.pointsLeft} points left. Thank you for shopping with us!`,
+          text: `⭐ You used ${draft.points} loyalty points at ${business.name}: *${formatMoney(r.value, curOf(ctx))}* has been added to your account. You have ${r.pointsLeft} points left. Thank you for shopping with us!`,
         });
       }
       return;
@@ -1164,7 +1160,7 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
             ? ["", "Stock adjusted:", ...changed.map((l) => `• ${l.name}: ${l.variance > 0 ? "+" : "−"}${fmtQty(Math.abs(l.variance))} → ${fmtQty(l.counted)}`)]
             : ["Everything matched the system. 👍"]),
           ...(ctx.party.user.role !== "staff" && r.varianceValue !== 0
-            ? ["", `Value of the difference at cost: *${r.varianceValue < 0 ? "−" : "+"}${formatPula(Math.abs(r.varianceValue))}*`]
+            ? ["", `Value of the difference at cost: *${r.varianceValue < 0 ? "−" : "+"}${formatMoney(Math.abs(r.varianceValue), curOf(ctx))}*`]
             : []),
         ].join("\n"),
       });
@@ -1179,13 +1175,13 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
         customerName: draft.customer?.isNew ? draft.customer.name : null,
         items: draft.lines.map((l) => ({ productId: l.product!.id, qty: l.qty, unitPrice: l.unitPrice })),
       });
-      const pdfSent = await sendPdf(ctx, () => repo.quoteData(quote.id), `${quote.quoteNo}.pdf`, `${quote.quoteNo} · ${formatPula(quote.total)}`);
+      const pdfSent = await sendPdf(ctx, () => repo.quoteData(quote.id), `${quote.quoteNo}.pdf`, `${quote.quoteNo} · ${formatMoney(quote.total, curOf(ctx))}`);
       await ctx.reply({
         type: "text",
         text: [
-          `✅ Quotation *${quote.quoteNo}* is ready: ${formatPula(quote.total)}.`,
+          `✅ Quotation *${quote.quoteNo}* is ready: ${formatMoney(quote.total, curOf(ctx))}.`,
           pdfSent ? "Forward the PDF to the customer." : "The PDF couldn't be created right now, but the quotation is saved.",
-          `When they accept, send *${quote.quoteNo} accepted, cash* (or credit, card, orange money…).`,
+          `When they accept, send *${quote.quoteNo} accepted, cash* (or credit, card, ${walletNames(countryOf(ctx))[0].toLowerCase()}…).`,
         ].join("\n"),
       });
       return;
@@ -1193,11 +1189,11 @@ async function execute(ctx: Context, draft: Draft): Promise<void> {
 
     if (draft.kind === "quote_accept") {
       const sale = await repo.convertQuote({ quoteId: draft.quoteId, userId, method: draft.method });
-      const pdfSent = await sendPdf(ctx, () => repo.invoiceData(sale.id), `${sale.invoiceNo}.pdf`, `${sale.invoiceNo} · ${formatPula(sale.total)}`);
+      const pdfSent = await sendPdf(ctx, () => repo.invoiceData(sale.id), `${sale.invoiceNo}.pdf`, `${sale.invoiceNo} · ${formatMoney(sale.total, curOf(ctx))}`);
       await ctx.reply({
         type: "text",
         text: [
-          `✅ ${draft.quoteNo} accepted and saved as *${sale.invoiceNo}*: ${formatPula(sale.total)}.`,
+          `✅ ${draft.quoteNo} accepted and saved as *${sale.invoiceNo}*: ${formatMoney(sale.total, curOf(ctx))}.`,
           ...(pdfSent ? [] : ["The invoice PDF couldn't be created right now, but the sale is saved."]),
         ].join("\n"),
       });
@@ -1270,6 +1266,6 @@ async function sendPdf(ctx: Context, load: () => Promise<InvoiceData>, filename:
 }
 
 /** Typed amounts like "P500" in a need_customer reply are not names. */
-export function looksLikeAmount(text: string) {
-  return parsePula(text) !== null;
+export function looksLikeAmount(text: string, cur: Currency) {
+  return parseMoney(text, cur) !== null;
 }

@@ -5,7 +5,7 @@ import { getMetaPricing, getPlans } from "@/lib/billing/data";
 import { allowanceState, estimateMetaCost } from "@/lib/billing/messages";
 import { adminSetPricing } from "./actions";
 import { usageMonth } from "@/lib/billing/usage";
-import { formatPula } from "@/lib/money";
+import { formatBwp } from "@/lib/money";
 import { Badge, Card, Input, PageHeader, Select } from "@/components/ui";
 
 const STATE_TONE: Record<AccessState, "green" | "amber" | "red" | "neutral"> = {
@@ -75,9 +75,9 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
     { label: "On trial", value: count("trial") },
     { label: "Paying", value: paying.length },
     { label: "Paused", value: count("expired") + count("suspended") },
-    { label: "Monthly revenue", value: formatPula(mrr) },
+    { label: "Monthly revenue", value: formatBwp(mrr) },
     { label: "Payments to confirm", value: rows.filter((r) => r.claim).length },
-    { label: "Meta charges this month (est.)", value: formatPula(rows.reduce((t, r) => t + r.metaCost, 0)) },
+    { label: "Meta charges this month (est.)", value: formatBwp(rows.reduce((t, r) => t + r.metaCost, 0)) },
   ];
 
   return (
@@ -150,7 +150,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
                     {r.messages.used.toLocaleString("en-BW")}
                     {r.messages.allowance !== null && ` / ${r.messages.allowance.toLocaleString("en-BW")}`}
                   </span>
-                  <span className="text-neutral-500"> · {formatPula(r.metaCost)} · {r.usage?.ai_calls ?? 0}</span>
+                  <span className="text-neutral-500"> · {formatBwp(r.metaCost)} · {r.usage?.ai_calls ?? 0}</span>
                 </td>
                 <td className="px-4 py-2 text-neutral-500">{date(r.created_at)}</td>
               </tr>

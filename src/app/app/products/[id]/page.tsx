@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Field, Input, PageHeader } from "@/components/ui";
 import { adjustStock } from "../actions";
@@ -22,6 +22,7 @@ const MOVEMENT_LABEL: Record<string, string> = {
 export default async function ProductPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { current } = await getSession();
+  const cur = current.currency;
   const canEdit = hasRole(current.role, "manager");
 
   const [product] = await loadProducts(current.businessId, canEdit, [id]);
@@ -49,14 +50,14 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
     <>
       <PageHeader
         title={product.name}
-        description={`${formatPula(product.sell_price)} / ${product.unit}${product.category ? ` · ${product.category}` : ""}`}
+        description={`${formatMoney(product.sell_price, cur)} / ${product.unit}${product.category ? ` · ${product.category}` : ""}`}
       />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           {canEdit ? (
             <Card>
-              <ProductForm product={product} categories={categories} businessType={current.businessType} />
+              <ProductForm product={product} categories={categories} businessType={current.businessType} symbol={current.currency.symbol} />
             </Card>
           ) : (
             <Card>

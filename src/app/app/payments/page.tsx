@@ -2,8 +2,8 @@ import Link from "next/link";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
-import { formatPula } from "@/lib/money";
-import { METHOD_LABEL } from "@/lib/payments/proof-messages";
+import { formatMoney } from "@/lib/money";
+import { methodName, moneyMethods } from "@/lib/countries";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { confirmProof, rejectProof } from "./actions";
@@ -38,6 +38,7 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "nume
 
 export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ done?: string; told?: string }> }) {
   const { current } = await requireRole("manager");
+  const cur = current.currency;
   const { done: outcome, told } = await searchParams;
   const db = await userClient();
   const [{ data: pendingRows }, { data: doneRows }] = await Promise.all([
@@ -96,9 +97,9 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                   <p className="text-xs text-neutral-500">Sent {when(p.created_at)}</p>
                   <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                     <dt className="text-neutral-500">Amount</dt>
-                    <dd className="font-medium tabular-nums">{p.amount !== null ? formatPula(Number(p.amount)) : "not read"}</dd>
+                    <dd className="font-medium tabular-nums">{p.amount !== null ? formatMoney(Number(p.amount), cur) : "not read"}</dd>
                     <dt className="text-neutral-500">Paid with</dt>
-                    <dd>{p.method ? METHOD_LABEL[p.method] : "—"}</dd>
+                    <dd>{p.method ? methodName(p.method, current.country) : "—"}</dd>
                     <dt className="text-neutral-500">Reference</dt>
                     <dd className="break-all">{p.reference ?? "—"}</dd>
                     <dt className="text-neutral-500">Date</dt>
@@ -123,14 +124,14 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                 <div className="space-y-4">
                   <ActionForm action={confirmProof} submitLabel="✅ Money received" className="space-y-3">
                     <input type="hidden" name="id" value={p.id} />
-                    <Field label="Amount received (P)">
+                    <Field label={`Amount received (${cur.symbol})`}>
                       <Input name="amount" inputMode="decimal" required defaultValue={p.amount !== null ? (Number(p.amount) / 100).toFixed(2) : ""} />
                     </Field>
                     <Field label="Paid with">
-                      <Select name="method" defaultValue={p.method ?? "orange_money"}>
-                        {Object.entries(METHOD_LABEL).map(([v, l]) => (
+                      <Select name="method" defaultValue={p.method ?? current.country.mobileMoney[0]}>
+                        {moneyMethods(current.country).map((v) => (
                           <option key={v} value={v}>
-                            {l[0].toUpperCase() + l.slice(1)}
+                            {methodName(v, current.country)}
                           </option>
                         ))}
                       </Select>
@@ -141,14 +142,14 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                           .filter((o) => o.kind !== "balance")
                           .map((o) => (
                             <option key={o.target_id} value={`${o.kind}:${o.target_id}`}>
-                              {o.label} · {formatPula(Number(o.due))} due
+                              {o.label} · {formatMoney(Number(o.due), cur)} due
                             </option>
                           ))}
                         <option value="balance:">
                           {current.businessType === "group"
                             ? "The group (not a member's payment)"
                             : hasBalance
-                              ? `Account balance · ${formatPula(Number(options.find((o) => o.kind === "balance")!.due))} owed`
+                              ? `Account balance · ${formatMoney(Number(options.find((o) => o.kind === "balance")!.due), cur)} owed`
                               : "Account (credit for later)"}
                         </option>
                       </Select>
@@ -172,8 +173,8 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
             {done.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
                 <span>
-                  {p.customers?.name} · {formatPula(Number(p.confirmed_amount ?? p.amount ?? 0))}
-                  {p.confirmed_method && ` · ${METHOD_LABEL[p.confirmed_method]}`}
+                  {p.customers?.name} · {formatMoney(Number(p.confirmed_amount ?? p.amount ?? 0), cur)}
+                  {p.confirmed_method && ` · ${methodName(p.confirmed_method, current.country)}`}
                   {p.status === "confirmed" && p.target_label && ` · ${p.target_label}`}
                   {p.reject_reason && ` · ${p.reject_reason}`}
                 </span>

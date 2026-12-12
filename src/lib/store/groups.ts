@@ -3,7 +3,9 @@
  * the group's payment details to pay, and send a screenshot of the payment (read and confirmed like
  * any proof of payment, see ./proofs.ts). Everything else goes to a committee member.
  */
-import { formatPula } from "@/lib/money";
+import { countryOf, curOf } from "@/lib/engine/currency";
+import { walletList } from "@/lib/countries";
+import { formatMoney } from "@/lib/money";
 import { balanceText } from "@/lib/groups/ledger";
 import { handleCustomerImage } from "./proofs";
 import type { Context, Customer } from "@/lib/engine/types";
@@ -38,7 +40,7 @@ async function showBalance(ctx: Context, customer: Customer): Promise<void> {
   if (!m) return menu(ctx, customer);
   await ctx.reply({
     type: "buttons",
-    body: balanceText(ctx.business.name, m.rules, m.position, { loans: m.loans, dependants: m.dependants, today: m.today }),
+    body: balanceText(ctx.business.name, m.rules, m.position, { loans: m.loans, dependants: m.dependants, today: m.today }, curOf(ctx)),
     buttons: [
       { id: GRP.pay, title: "💳 Pay" },
       { id: GRP.human, title: "Talk to a person" },
@@ -57,7 +59,7 @@ async function showPay(ctx: Context, customer: Customer): Promise<void> {
     const url = await ctx.repo
       .createPaymentLink({ businessId: ctx.business.id, customerId: customer.id, kind: t.kind as "contribution" | "group_loan", targetId: t.targetId, amount: t.due, description: `${ctx.business.name}: ${what.toLowerCase()}` })
       .catch(() => null);
-    lines.push(`• ${what}: *${formatPula(t.due)}*${url ? `\n  Pay online: ${url}` : ""}`);
+    lines.push(`• ${what}: *${formatMoney(t.due, curOf(ctx))}*${url ? `\n  Pay online: ${url}` : ""}`);
   }
   await ctx.reply({
     type: "text",
@@ -65,7 +67,7 @@ async function showPay(ctx: Context, customer: Customer): Promise<void> {
       `💳 *Paying ${ctx.business.name}*`,
       "",
       ...(lines.length ? lines : ["You're up to date. 🎉 You can still pay ahead."]),
-      ...(paymentDetails ? ["", `To pay by Orange Money, MyZaka, Smega or the bank: ${paymentDetails}`] : []),
+      ...(paymentDetails ? ["", `To pay by ${walletList(countryOf(ctx))} or the bank: ${paymentDetails}`] : []),
       "",
       "📸 After paying, send a screenshot of the payment message here and we'll record it.",
     ].join("\n"),

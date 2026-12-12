@@ -15,7 +15,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   if (!DATE.test(from) || !DATE.test(to) || from > to) return new Response("Choose a valid date range", { status: 400 });
   const toExclusive = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   const { data: b } = await adminClient().from("businesses").select("timezone, slug").eq("id", current.businessId).single();
-  const csv = await exportCsv(kind as ExportKind, current.businessId, from, toExclusive, b?.timezone ?? "Africa/Gaborone");
+  const csv = await exportCsv(kind as ExportKind, current.businessId, from, toExclusive, b?.timezone ?? current.timezone);
   return new Response(csv, {
     headers: {
       "content-type": "text/csv; charset=utf-8",

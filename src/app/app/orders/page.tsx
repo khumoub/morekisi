@@ -4,11 +4,13 @@ import { supabaseRepo } from "@/lib/db/supabase-repo";
 import { userClient } from "@/lib/db/user";
 import type { OrderInfo } from "@/lib/engine/types";
 import { fmtDate } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import type { Country } from "@/lib/countries";
 import { feeUnknown, ORDER_STATUS_LABEL } from "@/lib/orders/service";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Card, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { accept, assign, complete, reject, setStatus } from "./actions";
+import { MethodOptions } from "@/components/method-options";
 
 export const metadata = { title: "Orders · Morekisi" };
 
@@ -22,7 +24,9 @@ const TONE: Record<OrderInfo["status"], "neutral" | "green" | "amber" | "red"> =
   cancelled: "red",
 };
 
-function OrderCard({ o, drivers }: { o: OrderInfo; drivers: { userId: string; name: string }[] }) {
+function OrderCard({ o, drivers, country }: { o: OrderInfo; drivers: { userId: string; name: string }[]; country: Country }) {
+  const cur = country.currency;
+  const tz = country.timezone;
   const pending = o.status === "pending_approval";
   const active = ["confirmed", "ready", "out_for_delivery"].includes(o.status);
   return (
@@ -34,10 +38,10 @@ function OrderCard({ o, drivers }: { o: OrderInfo; drivers: { userId: string; na
           </p>
           <p className="text-sm text-neutral-500">
             {o.customerName}
-            {o.customerWaId && ` · +${o.customerWaId}`} · {fmtDate(o.createdAt, true)}
+            {o.customerWaId && ` · +${o.customerWaId}`} · {fmtDate(o.createdAt, true, tz)}
           </p>
         </div>
-        <p className="text-xl font-semibold tabular-nums">{formatPula(o.total)}</p>
+        <p className="text-xl font-semibold tabular-nums">{formatMoney(o.total, cur)}</p>
       </div>
       <ul className="mt-3 text-sm">
         {o.items.map((i, n) => (
@@ -45,7 +49,7 @@ function OrderCard({ o, drivers }: { o: OrderInfo; drivers: { userId: string; na
             <span>
               {i.qty} × {i.description}
             </span>
-            <span className="tabular-nums text-neutral-500">{formatPula(i.lineTotal)}</span>
+            <span className="tabular-nums text-neutral-500">{formatMoney(i.lineTotal, cur)}</span>
           </li>
         ))}
       </ul>
@@ -54,7 +58,7 @@ function OrderCard({ o, drivers }: { o: OrderInfo; drivers: { userId: string; na
           <>
             🚚 Delivery{o.deliveryArea && ` to ${o.deliveryArea}`}
             {o.deliveryAddress && `: ${o.deliveryAddress}`} ·{" "}
-            {feeUnknown(o) ? <Badge tone="amber">fee not set</Badge> : o.deliveryFee ? formatPula(o.deliveryFee) : "free"}
+            {feeUnknown(o) ? <Badge tone="amber">fee not set</Badge> : o.deliveryFee ? formatMoney(o.deliveryFee, cur) : "free"}
           </>
         ) : (
           "🏪 Collection"
@@ -110,13 +114,7 @@ function OrderCard({ o, drivers }: { o: OrderInfo; drivers: { userId: string; na
           <ActionForm action={complete} submitLabel={o.fulfilment === "delivery" ? "✅ Delivered" : "✅ Collected"} className="flex items-end gap-2">
             <input type="hidden" name="id" value={o.id} />
             <Select name="method" defaultValue="cash" className="w-44">
-              <option value="cash">Paid cash</option>
-              <option value="card">Paid card</option>
-              <option value="orange_money">Paid Orange Money</option>
-              <option value="myzaka">Paid MyZaka</option>
-              <option value="smega">Paid Smega</option>
-              <option value="eft">Paid EFT</option>
-              <option value="credit">On account</option>
+              <MethodOptions country={country} credit prefix="Paid " />
             </Select>
           </ActionForm>
           <ActionForm action={setStatus} submitLabel="Cancel order" variant="danger" className="">
@@ -174,19 +172,19 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       {waiting.length > 0 && (
         <section className="mb-8">
           <h2 className="mb-3 font-semibold">Waiting for approval ({waiting.length})</h2>
-          <div className="grid gap-4 lg:grid-cols-2">{waiting.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} />)}</div>
+          <div className="grid gap-4 lg:grid-cols-2">{waiting.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} country={current.country} />)}</div>
         </section>
       )}
       {active.length > 0 && (
         <section className="mb-8">
           <h2 className="mb-3 font-semibold">In progress ({active.length})</h2>
-          <div className="grid gap-4 lg:grid-cols-2">{active.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} />)}</div>
+          <div className="grid gap-4 lg:grid-cols-2">{active.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} country={current.country} />)}</div>
         </section>
       )}
       {closed.length > 0 && (
         <section>
           <h2 className="mb-3 font-semibold">Recent</h2>
-          <div className="grid gap-4 lg:grid-cols-2">{closed.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} />)}</div>
+          <div className="grid gap-4 lg:grid-cols-2">{closed.map((o) => <OrderCard key={o.id} o={o} drivers={drivers} country={current.country} />)}</div>
         </section>
       )}
     </>

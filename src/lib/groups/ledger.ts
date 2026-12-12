@@ -3,7 +3,8 @@
  * down so everyone gets the same answer. Pure, so it can be unit-tested; the money itself is
  * always recorded in the database (supabase/migrations/0031_groups.sql).
  */
-import { formatPula } from "@/lib/money";
+import { BWP, formatMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 import { addDays, dayLabel } from "@/lib/bookings/slots";
 
 export type GroupKind = "savings" | "burial" | "both";
@@ -144,8 +145,10 @@ export function claimWarnings(input: {
   member: Pick<MemberPosition, "status" | "joinedOn" | "monthsBehind" | "arrears">;
   dependent?: { name: string; addedOn: string; removedOn: string | null } | null;
   diedOn: string;
+  currency?: Currency;
 }): string[] {
   const { rules, member, dependent, diedOn } = input;
+  const cur = input.currency ?? BWP;
   const out: string[] = [];
   if (!hasBurial(rules.kind)) out.push("This group doesn't have funeral cover in its rules.");
   if (member.status !== "active") out.push(`The member is ${member.status === "left" ? "no longer a member" : "suspended"}.`);
@@ -158,7 +161,7 @@ export function claimWarnings(input: {
     else if (diedOn < from) out.push(`${dependent.name} was added on ${dayLabel(dependent.addedOn)}: covered from ${dayLabel(from)}.`);
   }
   if (member.monthsBehind > rules.arrearsAllowed)
-    out.push(`The member is ${member.monthsBehind} months behind (${formatPula(member.arrears)}); the rules allow ${rules.arrearsAllowed}.`);
+    out.push(`The member is ${member.monthsBehind} months behind (${formatMoney(member.arrears, cur)}); the rules allow ${rules.arrearsAllowed}.`);
   return out;
 }
 
@@ -197,10 +200,10 @@ export function reminderDue(
   return null;
 }
 
-export function reminderText(r: { kind: "before" | "overdue"; dueOn: string; amount: number }): string {
+export function reminderText(r: { kind: "before" | "overdue"; dueOn: string; amount: number }, cur: Currency = BWP): string {
   return r.kind === "before"
-    ? `your contribution of ${formatPula(r.amount)} is due on ${dayLabel(r.dueOn)}.`
-    : `you are behind with contributions: ${formatPula(r.amount)} is owed.`;
+    ? `your contribution of ${formatMoney(r.amount, cur)} is due on ${dayLabel(r.dueOn)}.`
+    : `you are behind with contributions: ${formatMoney(r.amount, cur)} is owed.`;
 }
 
 /** The member's position in a WhatsApp message. */
@@ -209,19 +212,20 @@ export function balanceText(
   rules: GroupRules,
   m: MemberPosition,
   extra: { loans: { loanNo: string; owed: number; dueOn: string }[]; dependants: number; today: string },
+  cur: Currency = BWP,
 ): string {
   const lines = [`👥 *${groupName}*`, `${m.name} · member ${m.memberNo}`, ""];
-  if (m.monthly > 0) lines.push(`Monthly contribution: ${formatPula(m.monthly)}, due on the ${ordinal(rules.dueDay)}`);
-  lines.push(`Paid so far: ${formatPula(m.contributed)} (${m.monthsDue} month${m.monthsDue === 1 ? "" : "s"} due)`);
-  if (m.arrears > 0) lines.push(`⚠️ *Owed: ${formatPula(m.arrears)}* (${m.monthsBehind} month${m.monthsBehind === 1 ? "" : "s"} behind)`);
-  else if (m.arrears < 0) lines.push(`✅ Paid ${formatPula(-m.arrears)} ahead`);
+  if (m.monthly > 0) lines.push(`Monthly contribution: ${formatMoney(m.monthly, cur)}, due on the ${ordinal(rules.dueDay)}`);
+  lines.push(`Paid so far: ${formatMoney(m.contributed, cur)} (${m.monthsDue} month${m.monthsDue === 1 ? "" : "s"} due)`);
+  if (m.arrears > 0) lines.push(`⚠️ *Owed: ${formatMoney(m.arrears, cur)}* (${m.monthsBehind} month${m.monthsBehind === 1 ? "" : "s"} behind)`);
+  else if (m.arrears < 0) lines.push(`✅ Paid ${formatMoney(-m.arrears, cur)} ahead`);
   else lines.push("✅ Up to date");
-  if (hasSavings(rules.kind) && rules.model === "accumulating") lines.push(`💰 Saved this cycle: ${formatPula(m.cycleSaved)}`);
-  for (const l of extra.loans) lines.push(`💵 Loan ${l.loanNo}: ${formatPula(l.owed)} to repay by ${dayLabel(l.dueOn)}`);
+  if (hasSavings(rules.kind) && rules.model === "accumulating") lines.push(`💰 Saved this cycle: ${formatMoney(m.cycleSaved, cur)}`);
+  for (const l of extra.loans) lines.push(`💵 Loan ${l.loanNo}: ${formatMoney(l.owed, cur)} to repay by ${dayLabel(l.dueOn)}`);
   if (hasBurial(rules.kind)) {
     lines.push(
       m.covered
-        ? `🕊️ Funeral cover: active (${formatPula(rules.cover)}${extra.dependants ? `; ${extra.dependants} dependant${extra.dependants === 1 ? "" : "s"}, ${formatPula(rules.dependentCover)} each` : ""})`
+        ? `🕊️ Funeral cover: active (${formatMoney(rules.cover, cur)}${extra.dependants ? `; ${extra.dependants} dependant${extra.dependants === 1 ? "" : "s"}, ${formatMoney(rules.dependentCover, cur)} each` : ""})`
         : m.coveredFrom > extra.today
           ? `🕊️ Funeral cover starts on ${dayLabel(m.coveredFrom)}`
           : `🕊️ Funeral cover: *not active* until you're no more than ${rules.arrearsAllowed} month${rules.arrearsAllowed === 1 ? "" : "s"} behind`,

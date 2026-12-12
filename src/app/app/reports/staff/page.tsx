@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { hasRole, requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { commission, duration, timeOfDay } from "@/lib/office/staff-time";
 import { PERIOD_LABEL, periodRange, type Period } from "@/lib/periods";
 import { buttonClass, Card, Input, Notice, PageHeader } from "@/components/ui";
@@ -13,11 +13,12 @@ const PERIODS: Period[] = ["today", "yesterday", "this_week", "last_week", "this
 
 export default async function StaffReportPage({ searchParams }: { searchParams: Promise<{ period?: string; done?: string }> }) {
   const { current } = await requireRole("manager");
+  const cur = current.currency;
   const { period: raw, done } = await searchParams;
   const period: Period = PERIODS.includes(raw as Period) ? (raw as Period) : "this_month";
   const db = adminClient();
   const { data: b } = await db.from("businesses").select("timezone").eq("id", current.businessId).single();
-  const tz = b?.timezone ?? "Africa/Gaborone";
+  const tz = b?.timezone ?? current.timezone;
   const now = new Date();
   const { from, to } = periodRange(period, now, tz);
 
@@ -119,9 +120,9 @@ export default async function StaffReportPage({ searchParams }: { searchParams: 
                 <td className="p-3 text-right tabular-nums">{r.days}</td>
                 <td className="p-3 text-right tabular-nums">{r.ms ? duration(r.ms) : "—"}</td>
                 <td className="p-3 text-right tabular-nums">
-                  {formatPula(r.total)} <span className="text-xs text-neutral-500">({r.count})</span>
+                  {formatMoney(r.total, cur)} <span className="text-xs text-neutral-500">({r.count})</span>
                 </td>
-                <td className="p-3 text-right tabular-nums">{formatPula(r.excl)}</td>
+                <td className="p-3 text-right tabular-nums">{formatMoney(r.excl, cur)}</td>
                 <td className="p-3">
                   {isOwner ? (
                     <form action={setCommission} className="flex items-center gap-1">
@@ -136,7 +137,7 @@ export default async function StaffReportPage({ searchParams }: { searchParams: 
                     `${r.commission_bp / 100}%`
                   )}
                 </td>
-                <td className="p-3 text-right tabular-nums">{formatPula(r.commission)}</td>
+                <td className="p-3 text-right tabular-nums">{formatMoney(r.commission, cur)}</td>
               </tr>
             ))}
           </tbody>

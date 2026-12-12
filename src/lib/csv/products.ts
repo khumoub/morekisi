@@ -1,5 +1,6 @@
 import Papa from "papaparse";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 
 /**
  * Reads a product list exported from Excel, Google Sheets or a POS system.
@@ -72,7 +73,7 @@ function parseQty(raw: string): number | null | "invalid" {
   return Number.isFinite(n) ? n : "invalid";
 }
 
-export function parseProductCsv(text: string): ParsedImport {
+export function parseProductCsv(text: string, currency: Currency): ParsedImport {
   const parsed = Papa.parse<Record<string, string>>(text.replace(/^﻿/, ""), {
     header: true,
     skipEmptyLines: "greedy",
@@ -100,14 +101,14 @@ export function parseProductCsv(text: string): ParsedImport {
       return;
     }
 
-    const price = parsePula(get(r, "sell_price"));
+    const price = parseMoney(get(r, "sell_price"), currency);
     if (price === null) {
       errors.push({ line, message: `"${name}": selling price "${get(r, "sell_price")}" is not a valid amount.` });
       return;
     }
 
     const costRaw = get(r, "cost_price");
-    const cost = costRaw ? parsePula(costRaw) : null;
+    const cost = costRaw ? parseMoney(costRaw, currency) : null;
     if (costRaw && cost === null) {
       errors.push({ line, message: `"${name}": cost "${costRaw}" is not a valid amount.` });
       return;

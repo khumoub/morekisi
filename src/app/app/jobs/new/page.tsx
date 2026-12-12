@@ -22,7 +22,7 @@ export default async function NewJobPage() {
               <Input name="customer_name" autoComplete="off" />
             </Field>
             <Field label="Phone (WhatsApp)" hint="For the quote and the ready message.">
-              <Input name="customer_phone" inputMode="tel" placeholder="71 234 567" autoComplete="off" />
+              <Input name="customer_phone" inputMode="tel" placeholder={current.country.examplePhone} autoComplete="off" />
             </Field>
             <Field label="Item" hint="e.g. Toyota Corolla 2012, Samsung A14, Defy fridge">
               <Input name="item" required maxLength={200} />

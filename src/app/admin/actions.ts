@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { requirePlatformAdmin } from "@/lib/auth/admin";
 import { adminClient } from "@/lib/db/server";
-import { parsePula } from "@/lib/money";
+import { parseMoney, BWP } from "@/lib/money";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const back = (id: string, msg: string) => redirect(`/admin/${encodeURIComponent(id)}?done=${encodeURIComponent(msg)}`);
@@ -19,7 +19,7 @@ export async function adminSetPlan(form: FormData) {
 }
 
 export async function adminRecordPayment(form: FormData) {
-  const amount = parsePula(str(form, "amount"));
+  const amount = parseMoney(str(form, "amount"), BWP);
   const months = Number(str(form, "months"));
   await run(
     form,

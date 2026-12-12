@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { getSession } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { addDays, dayLabel, localDate, localTime, zonedTime } from "@/lib/bookings/slots";
 import { ActionForm } from "@/components/action-form";
 import { Badge, buttonClass, Card, Checkbox, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { bookingAction, newBooking } from "./actions";
+import { MethodOptions } from "@/components/method-options";
 
 export const metadata = { title: "Bookings · Morekisi" };
 
@@ -17,15 +18,6 @@ const STATUS: Record<string, { label: string; tone: "neutral" | "green" | "amber
   no_show: { label: "no-show", tone: "red" },
 };
 
-const METHODS = [
-  ["cash", "Cash"],
-  ["card", "Card"],
-  ["orange_money", "Orange Money"],
-  ["myzaka", "MyZaka"],
-  ["smega", "Smega"],
-  ["eft", "EFT"],
-  ["credit", "On account"],
-] as const;
 
 interface Row {
   id: string;
@@ -45,10 +37,11 @@ interface Row {
 
 export default async function BookingsPage({ searchParams }: { searchParams: Promise<{ date?: string; all?: string }> }) {
   const { current } = await getSession();
+  const cur = current.currency;
   const { date: dateParam, all } = await searchParams;
   const db = await userClient();
   const { data: biz } = await db.from("businesses").select("timezone").eq("id", current.businessId).single();
-  const tz = biz?.timezone ?? "Africa/Gaborone";
+  const tz = biz?.timezone ?? current.timezone;
   const today = localDate(new Date(), tz);
   const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : today;
 
@@ -74,7 +67,7 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
     <>
       <PageHeader
         title="Bookings"
-        description={`${dayLabel(date)}${date === today ? " (today)" : ""} · ${bookings.length} booking${bookings.length === 1 ? "" : "s"} · ${formatPula(takings)}`}
+        description={`${dayLabel(date)}${date === today ? " (today)" : ""} · ${bookings.length} booking${bookings.length === 1 ? "" : "s"} · ${formatMoney(takings, cur)}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link href={dayLink(addDays(date, -1))} className={buttonClass("secondary")} aria-label="Previous day">
@@ -136,8 +129,8 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
                               {b.customers?.phone && <span className="tabular-nums"> · {b.customers.phone}</span>}
                             </p>
                             <p className="mt-1 text-xs text-neutral-500">
-                              {b.booking_no} · {formatPula(Number(b.price))}
-                              {Number(b.deposit_paid) > 0 && ` · deposit ${formatPula(Number(b.deposit_paid))} paid`}
+                              {b.booking_no} · {formatMoney(Number(b.price), cur)}
+                              {Number(b.deposit_paid) > 0 && ` · deposit ${formatMoney(Number(b.deposit_paid), cur)} paid`}
                               {b.source === "whatsapp" && " · WhatsApp"}
                             </p>
                             {b.notes && <p className="mt-1 text-xs italic text-neutral-500">{b.notes}</p>}
@@ -147,13 +140,9 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
                                   <input type="hidden" name="id" value={b.id} />
                                   <input type="hidden" name="action" value="complete" />
                                   <select name="method" defaultValue="cash" aria-label="Paid with" className="rounded-md border border-neutral-300 bg-transparent px-1.5 py-1 text-xs dark:border-neutral-700">
-                                    {METHODS.map(([v, l]) => (
-                                      <option key={v} value={v}>
-                                        {l}
-                                      </option>
-                                    ))}
+                                    <MethodOptions country={current.country} credit />
                                   </select>
-                                  <button className="rounded-md bg-emerald-700 px-2 py-1 text-xs font-medium text-white">✓ Done{due > 0 ? `, ${formatPula(due)}` : ""}</button>
+                                  <button className="rounded-md bg-emerald-700 px-2 py-1 text-xs font-medium text-white">✓ Done{due > 0 ? `, ${formatMoney(due, cur)}` : ""}</button>
                                 </form>
                                 <div className="flex gap-3 text-xs">
                                   <form action={bookingAction}>
@@ -196,7 +185,7 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
                 </option>
                 {(services ?? []).map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name} · {s.duration_minutes} min · {formatPula(Number(s.sell_price))}
+                    {s.name} · {s.duration_minutes} min · {formatMoney(Number(s.sell_price), cur)}
                   </option>
                 ))}
               </Select>
@@ -227,7 +216,7 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
               <Input name="customer_name" autoComplete="off" />
             </Field>
             <Field label="Customer's WhatsApp number" hint="Finds the customer if they've booked or bought before.">
-              <Input name="customer_phone" inputMode="tel" placeholder="71 234 567" autoComplete="off" />
+              <Input name="customer_phone" inputMode="tel" placeholder={current.country.examplePhone} autoComplete="off" />
             </Field>
             <Field label="Notes">
               <Input name="notes" placeholder="e.g. wants a fade, car reg B 123 ABC" />

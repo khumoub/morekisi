@@ -9,7 +9,8 @@
  * Pure, so it can be unit-tested.
  */
 import { inServiceWindow, templateSafe } from "@/lib/engine/alerts";
-import { formatPula } from "@/lib/money";
+import { BWP, formatMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 import type { BookingInfo } from "@/lib/engine/types";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { addDays, dayLabel, localDate, localTime } from "./slots";
@@ -22,7 +23,7 @@ export function bookingWhen(b: Pick<BookingInfo, "startsAt" | "staffName">, tz: 
 }
 
 /** The sentence about the booking, also used as the template's {{3}}. */
-export function bookingNoticeText(kind: BookingNotice, b: BookingInfo, tz: string): string {
+export function bookingNoticeText(kind: BookingNotice, b: BookingInfo, tz: string, cur: Currency = BWP): string {
   const what = `${b.serviceName} (${b.bookingNo}), ${bookingWhen(b, tz)}`;
   switch (kind) {
     case "day":
@@ -34,7 +35,7 @@ export function bookingNoticeText(kind: BookingNotice, b: BookingInfo, tz: strin
     case "moved":
       return `your booking has been moved: ${what}.`;
     case "cancelled":
-      return `your booking ${b.serviceName} (${b.bookingNo}), ${bookingWhen(b, tz)} has been cancelled.${b.depositPaid > 0 ? ` Your ${formatPula(b.depositPaid)} deposit stays on your account.` : ""}`;
+      return `your booking ${b.serviceName} (${b.bookingNo}), ${bookingWhen(b, tz)} has been cancelled.${b.depositPaid > 0 ? ` Your ${formatMoney(b.depositPaid, cur)} deposit stays on your account.` : ""}`;
     case "released":
       return `the time we held for ${b.serviceName} (${b.bookingNo}), ${bookingWhen(b, tz)} was released because the deposit wasn't paid in time.`;
   }
@@ -47,10 +48,10 @@ export function bookingNotice(
   tz: string,
   lastInboundAt: string | null,
   now: Date,
-  opts: { template?: string; free?: boolean } = {},
+  opts: { template?: string; free?: boolean; currency?: Currency } = {},
 ): OutboundMessage | null {
   const first = b.customerName.split(" ")[0] || "there";
-  const text = bookingNoticeText(kind, b, tz);
+  const text = bookingNoticeText(kind, b, tz, opts.currency);
   if (opts.free || inServiceWindow(lastInboundAt, now)) {
     const body = `Hello ${first}, ${text}${kind === "day" || kind === "soon" || kind === "booked" || kind === "moved" ? "\n\nNeed to change it? Tap below or type *my bookings*." : kind === "released" ? "\n\nType *book* to choose another time." : ""}`;
     return {

@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { fmtDate } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { Badge, buttonClass, Card, Input, Notice, PageHeader } from "@/components/ui";
 import { cancelPO, receivePO, sendPO } from "../actions";
 
@@ -10,6 +10,8 @@ export const metadata = { title: "Purchase order · Morekisi" };
 
 export default async function PurchaseOrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ done?: string }> }) {
   const { current } = await requireRole("manager");
+  const tz = current.timezone;
+  const cur = current.currency;
   const { id } = await params;
   const { done } = await searchParams;
   const db = adminClient();
@@ -28,7 +30,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
     <>
       <PageHeader
         title={`${po.po_no} · ${supplier.name}`}
-        description={`${formatPula(Number(po.total))} at cost · created ${fmtDate(po.created_at)}${po.sent_at ? ` · sent ${fmtDate(po.sent_at)}` : ""}${po.received_at ? ` · received ${fmtDate(po.received_at)}` : ""}`}
+        description={`${formatMoney(Number(po.total), cur)} at cost · created ${fmtDate(po.created_at, false, tz)}${po.sent_at ? ` · sent ${fmtDate(po.sent_at, false, tz)}` : ""}${po.received_at ? ` · received ${fmtDate(po.received_at, false, tz)}` : ""}`}
         actions={
           <a href={`/app/purchases/${po.id}/pdf`} target="_blank" className={buttonClass("secondary")}>
             PDF
@@ -62,8 +64,8 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
                 <tr key={i.id}>
                   <td className="py-2">{i.description}</td>
                   <td className="py-2 text-right tabular-nums">{Number(i.qty)}</td>
-                  <td className="py-2 text-right tabular-nums">{formatPula(Number(i.unit_cost))}</td>
-                  <td className="py-2 text-right tabular-nums">{formatPula(Number(i.line_total))}</td>
+                  <td className="py-2 text-right tabular-nums">{formatMoney(Number(i.unit_cost), cur)}</td>
+                  <td className="py-2 text-right tabular-nums">{formatMoney(Number(i.line_total), cur)}</td>
                   <td className="py-2 pl-4">
                     {open ? <Input name={`recv_${i.id}`} defaultValue={Number(i.qty)} inputMode="decimal" className="w-24" /> : (i.received_qty ?? "—")}
                   </td>

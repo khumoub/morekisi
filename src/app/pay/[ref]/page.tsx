@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { adminClient } from "@/lib/db/server";
-import { formatPula } from "@/lib/money";
+import { BWP, formatMoney } from "@/lib/money";
+import { currencyOf } from "@/lib/countries";
 import { getGateway } from "@/lib/payments/gateway";
 import { applyOnlinePayment } from "@/lib/payments/apply";
 import { confirmOrangePayment } from "@/lib/payments/orange-money-service";
@@ -26,7 +27,7 @@ export default async function PayPage({ params, searchParams }: { params: Promis
   const { ref } = await params;
   const { cancelled } = await searchParams;
   const db = adminClient();
-  const select = "ref, amount, description, status, provider, kind, url, businesses(name)";
+  const select = "ref, amount, description, status, provider, kind, url, businesses(name, country)";
   let { data: r } = await db.from("payment_requests").select(select).eq("ref", ref).maybeSingle();
   if (!r) notFound();
   if (r.provider === "test" && getGateway()?.name !== "test") notFound();
@@ -38,7 +39,10 @@ export default async function PayPage({ params, searchParams }: { params: Promis
     ({ data: r } = await db.from("payment_requests").select(select).eq("ref", ref).maybeSingle());
     if (!r) notFound();
   }
-  const shop = (r.businesses as unknown as { name: string }).name;
+  const biz = r.businesses as unknown as { name: string; country: string };
+  const shop = biz.name;
+  // a subscription is Morekisi's own price, in Pula
+  const cur = r.kind === "subscription" ? BWP : currencyOf(biz.country);
   const waiting = r.provider === "orange_money" && r.status === "pending" && !cancelled;
 
   return (
@@ -47,7 +51,7 @@ export default async function PayPage({ params, searchParams }: { params: Promis
       <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
         {r.provider === "test" && <p className="rounded bg-amber-100 px-2 py-1 text-center text-xs font-semibold text-amber-900">TEST PAYMENT: no real money</p>}
         <p className="mt-4 text-sm text-neutral-500">{r.kind === "subscription" ? `Morekisi subscription · ${shop}` : shop}</p>
-        <p className="text-3xl font-semibold tabular-nums">{formatPula(Number(r.amount))}</p>
+        <p className="text-3xl font-semibold tabular-nums">{formatMoney(Number(r.amount), cur)}</p>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">for {r.description}</p>
         {r.status === "paid" ? (
           <p className="mt-6 rounded-lg bg-emerald-50 p-3 text-center font-medium text-emerald-800">✅ Paid. Thank you!</p>

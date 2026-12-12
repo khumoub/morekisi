@@ -1,3 +1,5 @@
+import { countryOf, curOf } from "@/lib/engine/currency";
+import type { Currency } from "@/lib/countries";
 import { displayWaId } from "@/lib/whatsapp/inbound";
 import { checkoutFlowMessage, parseCheckoutFlowReply } from "@/lib/whatsapp/flows";
 import { BK, handleBookingTap, handleBookingText } from "./bookings";
@@ -5,7 +7,7 @@ import { handleJobTap, handleJobText } from "./jobs";
 import { handleCustomerImage } from "./proofs";
 import { handleGroup } from "./groups";
 import { interpretStore, type StoreInterpretation } from "@/lib/ai/store-intent";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { alertStaff } from "@/lib/engine/alerts";
 import { clearWinner } from "@/lib/engine/matching";
 import type { CartLine, CheckoutState, Context, ConversationState, Customer, OrderInfo, ProductMatch, ShopProduct } from "@/lib/engine/types";
@@ -86,6 +88,7 @@ async function understand(ctx: Context, text: string): Promise<StoreInterpretati
       ctx.repo.recentMessages(ctx.conversation.id, 9),
     ]);
     return await interpretStore(ctx.ai, {
+      country: countryOf(ctx),
       shopName: ctx.business.name,
       catalogue,
       history: recent.slice(0, -1).map((m) => ({ from: m.direction === "in" ? "customer" : "shop", text: m.text })),
@@ -112,8 +115,8 @@ function availability(p: Pick<ShopProduct, "available">): string {
   return p.available > 0 ? "✅ In stock" : "❌ Out of stock";
 }
 
-function productLine(p: ShopProduct): string {
-  return `*${p.name}*: ${formatPula(p.price)} / ${p.unit} · ${availability(p)}`;
+function productLine(p: ShopProduct, cur: Currency): string {
+  return `*${p.name}*: ${formatMoney(p.price, cur)} / ${p.unit} · ${availability(p)}`;
 }
 
 function cartTotal(lines: CartLine[]) {
@@ -166,7 +169,7 @@ async function sendProductList(ctx: Context, products: ShopProduct[], body: stri
     type: "list",
     body: products.length > 10 ? `${body}\n\nShowing 10 of ${products.length}. Type a product name to find others.` : body,
     button: "Choose product",
-    sections: [{ rows: shown.map((p) => ({ id: IDS.product(p.id), title: p.name, description: `${formatPula(p.price)} / ${p.unit} · ${p.available > 0 ? "in stock" : "out of stock"}` })) }],
+    sections: [{ rows: shown.map((p) => ({ id: IDS.product(p.id), title: p.name, description: `${formatMoney(p.price, curOf(ctx))} / ${p.unit} · ${p.available > 0 ? "in stock" : "out of stock"}` })) }],
   });
 }
 
@@ -174,7 +177,7 @@ async function sendProductList(ctx: Context, products: ShopProduct[], body: stri
 async function outOfStock(ctx: Context, p: ProductMatch): Promise<void> {
   await ctx.reply({
     type: "buttons",
-    body: `*${p.name}*: ${formatPula(p.price)} / ${p.unit}\n❌ Out of stock right now.${ctx.repo.requestStockAlert ? "\n\nWant a message as soon as it's back?" : ""}`,
+    body: `*${p.name}*: ${formatMoney(p.price, curOf(ctx))} / ${p.unit}\n❌ Out of stock right now.${ctx.repo.requestStockAlert ? "\n\nWant a message as soon as it's back?" : ""}`,
     buttons: [
       ...(ctx.repo.requestStockAlert ? [{ id: IDS.notify(p.id), title: "🔔 Tell me when it's in" }] : []),
       { id: `add:${p.id}`, title: "🛒 Order anyway" },
@@ -206,7 +209,7 @@ async function askQuantity(ctx: Context, p: ProductMatch): Promise<void> {
   const stock = p.trackStock ? (p.available > 0 ? `${fmtQty(p.available)} in stock` : "out of stock, the shop will confirm") : "";
   await ctx.reply({
     type: "text",
-    text: `How many *${p.name}* would you like? (${formatPula(p.price)} / ${p.unit}${stock ? `, ${stock}` : ""})\nReply with a number.`,
+    text: `How many *${p.name}* would you like? (${formatMoney(p.price, curOf(ctx))} / ${p.unit}${stock ? `, ${stock}` : ""})\nReply with a number.`,
   });
 }
 
@@ -231,9 +234,9 @@ export async function showCart(ctx: Context, customer: Customer, intro?: string)
     body: [
       ...(intro ? [intro, ""] : []),
       "🛒 *Your order*",
-      ...lines.map((l) => `${fmtQty(l.qty)} × ${l.name} @ ${formatPula(l.price)} = ${formatPula(Math.round(l.qty * l.price))}`),
+      ...lines.map((l) => `${fmtQty(l.qty)} × ${l.name} @ ${formatMoney(l.price, curOf(ctx))} = ${formatMoney(Math.round(l.qty * l.price), curOf(ctx))}`),
       "",
-      `*Total ${formatPula(cartTotal(lines))}*`,
+      `*Total ${formatMoney(cartTotal(lines), curOf(ctx))}*`,
       ...short.map((l) => `⚠️ Only ${fmtQty(Math.max(l.available, 0))} ${l.unit} of ${l.name} in stock; the shop will confirm.`),
     ].join("\n"),
     buttons: [
@@ -258,7 +261,7 @@ async function startCheckout(ctx: Context, customer: Customer, it?: StoreInterpr
   if (ctx.business.checkoutFlowId) {
     // One in-chat form instead of three questions; typing "delivery" or "collect" still works.
     const { deliveryAreas } = await ctx.repo.shopSettings(ctx.business.id);
-    await ctx.reply(checkoutFlowMessage(ctx.business.checkoutFlowId, ctx.conversation.id, ctx.business.name, deliveryAreas));
+    await ctx.reply(checkoutFlowMessage(ctx.business.checkoutFlowId, ctx.conversation.id, ctx.business.name, deliveryAreas, curOf(ctx)));
     return;
   }
   await ctx.reply({
@@ -293,7 +296,7 @@ async function chooseDelivery(ctx: Context, customer: Customer, place?: string |
     sections: [
       {
         rows: [
-          ...deliveryAreas.slice(0, 9).map((a, i) => ({ id: IDS.area(i), title: a.name, description: a.fee === 0 ? "Free delivery" : `Delivery ${formatPula(a.fee)}` })),
+          ...deliveryAreas.slice(0, 9).map((a, i) => ({ id: IDS.area(i), title: a.name, description: a.fee === 0 ? "Free delivery" : `Delivery ${formatMoney(a.fee, curOf(ctx))}` })),
           { id: IDS.areaOther, title: "Somewhere else", description: "The shop will confirm the delivery fee" },
         ],
       },
@@ -321,11 +324,11 @@ async function confirmCheckout(ctx: Context, customer: Customer) {
     body: [
       "🧾 *Please check your order*",
       "",
-      ...lines.map((l) => `${fmtQty(l.qty)} × ${l.name} = ${formatPula(Math.round(l.qty * l.price))}`),
+      ...lines.map((l) => `${fmtQty(l.qty)} × ${l.name} = ${formatMoney(Math.round(l.qty * l.price), curOf(ctx))}`),
       "",
       how,
-      ...(co.fulfilment === "delivery" ? [fee === null || fee === undefined ? "Delivery fee: the shop will confirm" : `Delivery fee: ${fee === 0 ? "free" : formatPula(fee)}`] : []),
-      `*Total ${formatPula(items + (fee ?? 0))}*${co.fulfilment === "delivery" && (fee === null || fee === undefined) ? " + delivery" : ""}`,
+      ...(co.fulfilment === "delivery" ? [fee === null || fee === undefined ? "Delivery fee: the shop will confirm" : `Delivery fee: ${fee === 0 ? "free" : formatMoney(fee, curOf(ctx))}`] : []),
+      `*Total ${formatMoney(items + (fee ?? 0), curOf(ctx))}*${co.fulfilment === "delivery" && (fee === null || fee === undefined) ? " + delivery" : ""}`,
     ].join("\n"),
     buttons: [
       { id: IDS.place, title: "✅ Place order" },
@@ -377,15 +380,15 @@ async function placeOrder(ctx: Context, customer: Customer) {
   await ctx.reply({
     type: "text",
     text: pending
-      ? `🙏 Thank you! Your order *${order.orderNo}* (${formatPula(order.total)}) has been sent to *${ctx.business.name}*. We'll confirm it here shortly.`
-      : `✅ Thank you! Your order *${order.orderNo}* (${formatPula(order.total)}) is confirmed. We'll let you know when it's ready.`,
+      ? `🙏 Thank you! Your order *${order.orderNo}* (${formatMoney(order.total, curOf(ctx))}) has been sent to *${ctx.business.name}*. We'll confirm it here shortly.`
+      : `✅ Thank you! Your order *${order.orderNo}* (${formatMoney(order.total, curOf(ctx))}) is confirmed. We'll let you know when it's ready.`,
   });
 
   const lines = order.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`);
   const where =
     order.fulfilment === "collection"
       ? "Collection"
-      : `Delivery${order.deliveryArea ? ` to ${order.deliveryArea}` : ""}${order.deliveryAddress ? `: ${order.deliveryAddress}` : ""}${order.deliveryFee ? ` (fee ${formatPula(order.deliveryFee)})` : order.deliveryArea === null || co.fee === null ? " (fee not set)" : ""}`;
+      : `Delivery${order.deliveryArea ? ` to ${order.deliveryArea}` : ""}${order.deliveryAddress ? `: ${order.deliveryAddress}` : ""}${order.deliveryFee ? ` (fee ${formatMoney(order.deliveryFee, curOf(ctx))})` : order.deliveryArea === null || co.fee === null ? " (fee not set)" : ""}`;
   await alertStaff(ctx, {
     roles: ["owner", "manager"],
     text: [
@@ -393,7 +396,7 @@ async function placeOrder(ctx: Context, customer: Customer) {
       `${customer.name} (${displayWaId(ctx.message.from, ctx.message.username)})`,
       ...lines,
       where,
-      `Total ${formatPula(order.total)}`,
+      `Total ${formatMoney(order.total, curOf(ctx))}`,
       ...(pending ? ["", `Reply *accept ${order.orderNo}* or *reject ${order.orderNo}*, or use the buttons.`] : []),
     ].join("\n"),
     buttons: pending
@@ -435,7 +438,7 @@ async function showOrders(ctx: Context, customer: Customer) {
   const body = [
     ...(open
       ? [
-          `📦 *${open.orderNo}* · ${formatPula(open.total)}${open.paidOnline ? " · paid ✅" : ""}`,
+          `📦 *${open.orderNo}* · ${formatMoney(open.total, curOf(ctx))}${open.paidOnline ? " · paid ✅" : ""}`,
           STATUS_LABEL[open.status],
           ...open.items.map((i) => `${fmtQty(i.qty)} × ${i.description}`),
           open.fulfilment === "collection" ? "🏪 Collection from the shop" : `🚚 Delivery${open.deliveryArea ? ` to ${open.deliveryArea}` : ""}`,
@@ -444,7 +447,7 @@ async function showOrders(ctx: Context, customer: Customer) {
         ]
       : ["You have no open orders right now."]),
     ...(others.length
-      ? ["", "*Earlier orders*", ...others.map((o) => `${o.orderNo} · ${formatPula(o.total)} · ${STATUS_LABEL[o.status]}${o.rejectReason ? ` (${o.rejectReason})` : ""}`)]
+      ? ["", "*Earlier orders*", ...others.map((o) => `${o.orderNo} · ${formatMoney(o.total, curOf(ctx))} · ${STATUS_LABEL[o.status]}${o.rejectReason ? ` (${o.rejectReason})` : ""}`)]
       : []),
   ].join("\n");
   await ctx.reply({
@@ -470,14 +473,14 @@ async function showAccount(ctx: Context, customer: Customer) {
     type: "text",
     text: [
       `👤 *${customer.name}*`,
-      balance > 0 ? `You owe *${formatPula(balance)}*.` : balance < 0 ? `You have *${formatPula(-balance)}* credit with us.` : "Your account is fully paid. 🎉",
+      balance > 0 ? `You owe *${formatMoney(balance, curOf(ctx))}*.` : balance < 0 ? `You have *${formatMoney(-balance, curOf(ctx))}* credit with us.` : "Your account is fully paid. 🎉",
       ...(lp.enabled
         ? [
-            `⭐ Loyalty points: *${lp.points}* (worth ${formatPula(lp.points * lp.pointValue)})${lp.points >= lp.minRedeem ? ". Ask at the counter to use them." : `. From ${lp.minRedeem} points you can use them.`}`,
+            `⭐ Loyalty points: *${lp.points}* (worth ${formatMoney(lp.points * lp.pointValue, curOf(ctx))})${lp.points >= lp.minRedeem ? ". Ask at the counter to use them." : `. From ${lp.minRedeem} points you can use them.`}`,
           ]
         : []),
-      ...laybys.map((l) => `🗓️ Lay-bye ${l.laybyNo}: paid ${formatPula(l.paid)} of ${formatPula(l.total)}${l.status === "paid" ? " ✅ ready to collect" : ` (by ${l.dueDate})`}`),
-      ...(invoices.length ? ["", "Recent invoices:", ...invoices.map((i) => `• ${i.invoiceNo}: ${formatPula(i.total)}`)] : []),
+      ...laybys.map((l) => `🗓️ Lay-bye ${l.laybyNo}: paid ${formatMoney(l.paid, curOf(ctx))} of ${formatMoney(l.total, curOf(ctx))}${l.status === "paid" ? " ✅ ready to collect" : ` (by ${l.dueDate})`}`),
+      ...(invoices.length ? ["", "Recent invoices:", ...invoices.map((i) => `• ${i.invoiceNo}: ${formatMoney(i.total, curOf(ctx))}`)] : []),
       ...(balance > 0 ? ["", "Ask us for a statement any time."] : []),
       ...(payUrl ? [`💳 Pay now online: ${payUrl}`] : []),
     ].join("\n"),
@@ -704,7 +707,7 @@ export async function handleStore(ctx: Context): Promise<void> {
         if (one) {
           await ctx.reply({
             type: "buttons",
-            body: productLine({ id: one.id, name: one.name, unit: one.unit, price: one.price, available: one.trackStock ? one.available : 1 }),
+            body: productLine({ id: one.id, name: one.name, unit: one.unit, price: one.price, available: one.trackStock ? one.available : 1 }, curOf(ctx)),
             buttons: [
               { id: `add:${one.id}`, title: "🛒 Add to cart" },
               { id: IDS.browse, title: "Browse products" },

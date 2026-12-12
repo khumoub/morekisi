@@ -10,6 +10,8 @@
  */
 
 import type { OutboundMessage } from "./outbound";
+import { BWP, formatMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 
 export const CHECKOUT_SCREEN = "DELIVERY";
 export const CHECKOUT_TOKEN_PREFIX = "checkout:";
@@ -81,12 +83,11 @@ export interface FlowArea {
   fee: number; // thebe
 }
 
-const pula = (thebe: number) => `P${(thebe / 100).toFixed(2)}`;
 
 /** The interactive message that opens the checkout form, with the shop's delivery areas. */
-export function checkoutFlowMessage(flowId: string, conversationId: string, shop: string, areas: FlowArea[]): OutboundMessage {
+export function checkoutFlowMessage(flowId: string, conversationId: string, shop: string, areas: FlowArea[], cur: Currency = BWP): OutboundMessage {
   const rows = [
-    ...areas.slice(0, 50).map((a, i) => ({ id: `a${i}`, title: a.name.slice(0, 30), description: a.fee === 0 ? "Free delivery" : `Delivery ${pula(a.fee)}` })),
+    ...areas.slice(0, 50).map((a, i) => ({ id: `a${i}`, title: a.name.slice(0, 30), description: a.fee === 0 ? "Free delivery" : `Delivery ${formatMoney(a.fee, cur)}` })),
     { id: OTHER_AREA, title: "Somewhere else", description: "The shop will confirm the fee" },
   ];
   return {

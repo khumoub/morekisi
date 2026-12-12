@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
-import { fmtDate, METHOD_LABEL } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { fmtDate } from "@/lib/format-date";
+import { methodName } from "@/lib/countries";
+import { formatMoney } from "@/lib/money";
 import { Badge, buttonClass, Card, PageHeader } from "@/components/ui";
 import { CustomerForm } from "../customer-form";
 
@@ -11,6 +12,8 @@ export const metadata = { title: "Customer · Morekisi" };
 export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { current } = await getSession();
+  const tz = current.timezone;
+  const cur = current.currency;
   const db = await userClient();
 
   const { data: c } = await db
@@ -52,17 +55,17 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <Card>
           <p className="text-sm text-neutral-500">Owes the shop</p>
-          <p className={`mt-1 text-3xl font-semibold tabular-nums ${limit > 0 && balance > limit ? "text-red-700" : ""}`}>{formatPula(Math.max(balance, 0))}</p>
-          {limit > 0 && <p className="text-xs text-neutral-500">Limit {formatPula(limit)}</p>}
-          {balance < 0 && <p className="text-xs text-emerald-700">In credit: {formatPula(-balance)}</p>}
+          <p className={`mt-1 text-3xl font-semibold tabular-nums ${limit > 0 && balance > limit ? "text-red-700" : ""}`}>{formatMoney(Math.max(balance, 0), cur)}</p>
+          {limit > 0 && <p className="text-xs text-neutral-500">Limit {formatMoney(limit, cur)}</p>}
+          {balance < 0 && <p className="text-xs text-emerald-700">In credit: {formatMoney(-balance, cur)}</p>}
         </Card>
         <Card>
           <p className="text-sm text-neutral-500">Bought (last 50 invoices)</p>
-          <p className="mt-1 text-3xl font-semibold tabular-nums">{formatPula(lifetime)}</p>
+          <p className="mt-1 text-3xl font-semibold tabular-nums">{formatMoney(lifetime, cur)}</p>
         </Card>
         <Card>
           <p className="text-sm text-neutral-500">Customer since</p>
-          <p className="mt-1 text-xl font-semibold">{fmtDate(c.created_at)}</p>
+          <p className="mt-1 text-xl font-semibold">{fmtDate(c.created_at, false, tz)}</p>
           <p className="text-xs text-neutral-500">{c.source === "whatsapp" ? "Joined by WhatsApp" : "Added by staff"}</p>
         </Card>
       </div>
@@ -87,14 +90,14 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                 <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
                   {rows.map((r, i) => (
                     <tr key={i}>
-                      <td className="py-2">{fmtDate(r.at)}</td>
+                      <td className="py-2">{fmtDate(r.at, false, tz)}</td>
                       <td className="py-2">
                         {r.ref}
                         {r.kind === "payment" && <span className="text-neutral-400"> · {r.detail}</span>}
                       </td>
-                      <td className="py-2 text-right tabular-nums">{Number(r.debit) ? formatPula(Number(r.debit)) : ""}</td>
-                      <td className="py-2 text-right tabular-nums text-emerald-700">{Number(r.credit) ? formatPula(Number(r.credit)) : ""}</td>
-                      <td className="py-2 text-right tabular-nums font-medium">{formatPula(r.balance)}</td>
+                      <td className="py-2 text-right tabular-nums">{Number(r.debit) ? formatMoney(Number(r.debit), cur) : ""}</td>
+                      <td className="py-2 text-right tabular-nums text-emerald-700">{Number(r.credit) ? formatMoney(Number(r.credit), cur) : ""}</td>
+                      <td className="py-2 text-right tabular-nums font-medium">{formatMoney(r.balance, cur)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -113,9 +116,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                     <a href={`/app/sales/${s.id}/pdf`} target="_blank" className="font-medium hover:underline">
                       {s.invoice_no}
                     </a>
-                    <span className="text-neutral-500">{fmtDate(s.created_at)}</span>
-                    <span>{s.status === "void" ? <Badge tone="red">void</Badge> : METHOD_LABEL[s.payment_method]}</span>
-                    <span className="tabular-nums">{formatPula(Number(s.total))}</span>
+                    <span className="text-neutral-500">{fmtDate(s.created_at, false, tz)}</span>
+                    <span>{s.status === "void" ? <Badge tone="red">void</Badge> : methodName(s.payment_method, current.country)}</span>
+                    <span className="tabular-nums">{formatMoney(Number(s.total), cur)}</span>
                   </li>
                 ))}
               </ul>
@@ -129,9 +132,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                       <a href={`/app/quotations/${q.id}/pdf`} target="_blank" className="font-medium hover:underline">
                         {q.quote_no}
                       </a>
-                      <span className="text-neutral-500">{fmtDate(q.created_at)}</span>
+                      <span className="text-neutral-500">{fmtDate(q.created_at, false, tz)}</span>
                       <Badge>{q.status}</Badge>
-                      <span className="tabular-nums">{formatPula(Number(q.total))}</span>
+                      <span className="tabular-nums">{formatMoney(Number(q.total), cur)}</span>
                     </li>
                   ))}
                 </ul>
@@ -145,6 +148,8 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
           <CustomerForm
             customer={{ ...c, credit_limit: limit }}
             canSetLimit={hasRole(current.role, "manager")}
+            symbol={current.currency.symbol}
+            phoneExample={current.country.examplePhone}
           />
         </Card>
       </div>

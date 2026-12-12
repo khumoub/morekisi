@@ -4,7 +4,9 @@ import type { Context, ProductMatch } from "@/lib/engine/types";
 import { PERIOD_LABEL, periodRange, type Period } from "@/lib/periods";
 import { CATEGORY_LABEL, isCategory, netProfit } from "@/lib/expenses";
 import { localDate } from "./flows";
-import { fmtQty, formatPula } from "./format";
+import { fmtQty } from "./format";
+import { formatMoney } from "@/lib/money";
+import { countryOf, curOf } from "@/lib/engine/currency";
 
 /** Read-only intents: answered straight from the database, no confirmation needed. */
 
@@ -26,7 +28,7 @@ export async function answerStockOrPrice(ctx: Context, kind: "stock" | "price", 
   for (const q of queries.slice(0, 5)) {
     const matches = await ctx.repo.matchProducts(ctx.business.id, q);
     if (matches.length === 0) out.push(`• I couldn't find "${q}".`);
-    else if (kind !== "stock") out.push(...matches.map((p) => `• *${p.name}*: ${formatPula(p.price)} / ${p.unit}`));
+    else if (kind !== "stock") out.push(...matches.map((p) => `• *${p.name}*: ${formatMoney(p.price, curOf(ctx))} / ${p.unit}`));
     else {
       const perBranch = branches.length > 1 ? await ctx.repo.branchStock(ctx.business.id, matches.map((m) => m.id)) : [];
       for (const p of matches) {
@@ -51,7 +53,7 @@ export async function answerBalance(ctx: Context, customer: string | null): Prom
     const total = debtors.reduce((t, d) => t + d.balance, 0);
     await ctx.reply({
       type: "text",
-      text: ["💳 *Customers who owe the shop*", "", ...debtors.map((d) => `• ${d.name}: ${formatPula(d.balance)}`), "", `Top ${debtors.length} total: *${formatPula(total)}*`].join("\n"),
+      text: ["💳 *Customers who owe the shop*", "", ...debtors.map((d) => `• ${d.name}: ${formatMoney(d.balance, curOf(ctx))}`), "", `Top ${debtors.length} total: *${formatMoney(total, curOf(ctx))}*`].join("\n"),
     });
     return;
   }
@@ -63,8 +65,8 @@ export async function answerBalance(ctx: Context, customer: string | null): Prom
   const lines: string[] = [];
   for (const m of matches.slice(0, 5)) {
     const [{ balance, creditLimit }, lp] = await Promise.all([repo.customerBalance(m.id), repo.customerPoints(business.id, m.id)]);
-    const pts = lp.enabled && lp.points > 0 ? ` · ⭐ ${lp.points} points (${formatPula(lp.points * lp.pointValue)})` : "";
-    lines.push(`• *${m.name}*: ${balance < 0 ? `${formatPula(-balance)} credit` : `owes ${formatPula(balance)}`}${creditLimit > 0 ? ` (limit ${formatPula(creditLimit)})` : ""}${pts}`);
+    const pts = lp.enabled && lp.points > 0 ? ` · ⭐ ${lp.points} points (${formatMoney(lp.points * lp.pointValue, curOf(ctx))})` : "";
+    lines.push(`• *${m.name}*: ${balance < 0 ? `${formatMoney(-balance, curOf(ctx))} credit` : `owes ${formatMoney(balance, curOf(ctx))}`}${creditLimit > 0 ? ` (limit ${formatMoney(creditLimit, curOf(ctx))})` : ""}${pts}`);
   }
   await ctx.reply({ type: "text", text: lines.join("\n") });
 }
@@ -82,26 +84,26 @@ export async function answerReport(ctx: Context, period: Period | null): Promise
   const lines = [
     `📊 *${PERIOD_LABEL[p]} at ${ctx.business.name}*`,
     "",
-    `Sales: *${formatPula(summary.revenue)}* from ${summary.count} invoice${summary.count === 1 ? "" : "s"}`,
+    `Sales: *${formatMoney(summary.revenue, curOf(ctx))}* from ${summary.count} invoice${summary.count === 1 ? "" : "s"}`,
   ];
-  if (summary.creditSales > 0) lines.push(`On credit: ${formatPula(summary.creditSales)}`);
+  if (summary.creditSales > 0) lines.push(`On credit: ${formatMoney(summary.creditSales, curOf(ctx))}`);
   if (canSeeProfit) {
-    lines.push(`Gross profit: *${formatPula(summary.grossProfit)}*`);
+    lines.push(`Gross profit: *${formatMoney(summary.grossProfit, curOf(ctx))}*`);
     const ex = await ctx.repo.expensesTotal(ctx.business.id, localDate(from, settings.timezone), localDate(to, settings.timezone));
     if (ex.total > 0) {
-      const top = ex.byCategory.slice(0, 3).map((c) => `${isCategory(c.category) ? CATEGORY_LABEL[c.category] : c.category} ${formatPula(c.total)}`).join(", ");
-      lines.push(`Expenses: ${formatPula(ex.total)} (${top})`, `Net profit: *${formatPula(netProfit(summary.grossProfit, ex, settings.vatRegistered))}*`);
+      const top = ex.byCategory.slice(0, 3).map((c) => `${isCategory(c.category) ? CATEGORY_LABEL[c.category] : c.category} ${formatMoney(c.total, curOf(ctx))}`).join(", ");
+      lines.push(`Expenses: ${formatMoney(ex.total, curOf(ctx))} (${top})`, `Net profit: *${formatMoney(netProfit(summary.grossProfit, ex, settings.vatRegistered), curOf(ctx))}*`);
     }
   }
-  if (settings.vatRegistered) lines.push(`VAT collected: ${formatPula(summary.vat)}`);
-  if (top.length) lines.push("", "Top sellers:", ...top.map((t) => `• ${t.name}: ${fmtQty(t.qty)} (${formatPula(t.revenue)})`));
+  if (settings.vatRegistered) lines.push(`VAT collected: ${formatMoney(summary.vat, curOf(ctx))}`);
+  if (top.length) lines.push("", "Top sellers:", ...top.map((t) => `• ${t.name}: ${fmtQty(t.qty)} (${formatMoney(t.revenue, curOf(ctx))})`));
   await ctx.reply({ type: "text", text: lines.join("\n") });
 }
 
-const ASK_INSTRUCTIONS = `You are Morekisi, the back-office assistant of a small shop in Botswana, answering a staff member on WhatsApp.
+const ASK_INSTRUCTIONS = `You are Morekisi, the back-office assistant of a small shop in Africa, answering a staff member on WhatsApp.
 Answer ONLY from the shop data provided. Never guess or invent figures. If the data doesn't answer the question, say what you can tell from it and what you can't.
-Money is in Pula, written like P1,234.50. Keep it short: at most 6 lines, plain WhatsApp text, *bold* for key numbers, no tables or headings.
-Reply in the language the staff member used (English or Setswana).`;
+Money is in the shop's currency (given with the data), written like the figures in the data. Keep it short: at most 6 lines, plain WhatsApp text, *bold* for key numbers, no tables or headings.
+Reply in the language the staff member used.`;
 
 /** Free-form business questions: the AI answers from a snapshot of real numbers we give it. */
 export async function answerQuestion(ctx: Context, it: Interpretation, originalText: string): Promise<void> {
@@ -121,8 +123,8 @@ export async function answerQuestion(ctx: Context, it: Interpretation, originalT
         repo.salesSummary(business.id, from, to),
         canSeeProfit ? repo.expensesTotal(business.id, localDate(from, settings.timezone), localDate(to, settings.timezone)) : null,
       ]);
-      const money = ex ? `, gross profit ${formatPula(s.grossProfit)}, expenses ${formatPula(ex.total)}, net profit ${formatPula(netProfit(s.grossProfit, ex, settings.vatRegistered))}` : "";
-      return `${PERIOD_LABEL[p]}: sales ${formatPula(s.revenue)} (${s.count} invoices)${money}, on credit ${formatPula(s.creditSales)}`;
+      const money = ex ? `, gross profit ${formatMoney(s.grossProfit, curOf(ctx))}, expenses ${formatMoney(ex.total, curOf(ctx))}, net profit ${formatMoney(netProfit(s.grossProfit, ex, settings.vatRegistered), curOf(ctx))}` : "";
+      return `${PERIOD_LABEL[p]}: sales ${formatMoney(s.revenue, curOf(ctx))} (${s.count} invoices)${money}, on credit ${formatMoney(s.creditSales, curOf(ctx))}`;
     }),
   );
   const month = periodRange("this_month", ctx.now, settings.timezone);
@@ -139,19 +141,19 @@ export async function answerQuestion(ctx: Context, it: Interpretation, originalT
     "Sales by period:",
     ...summaries.map((s) => `- ${s}`),
     "Best sellers this month (qty, sales):",
-    ...(topThis.length ? topThis.map((t) => `- ${t.name}: ${fmtQty(t.qty)}, ${formatPula(t.revenue)}`) : ["- none yet"]),
+    ...(topThis.length ? topThis.map((t) => `- ${t.name}: ${fmtQty(t.qty)}, ${formatMoney(t.revenue, curOf(ctx))}`) : ["- none yet"]),
     "Best sellers last month:",
-    ...(topLast.length ? topLast.map((t) => `- ${t.name}: ${fmtQty(t.qty)}, ${formatPula(t.revenue)}`) : ["- none"]),
+    ...(topLast.length ? topLast.map((t) => `- ${t.name}: ${fmtQty(t.qty)}, ${formatMoney(t.revenue, curOf(ctx))}`) : ["- none"]),
     "Low stock (available / reorder level):",
     ...(low.length ? low.map((s) => `- ${s.name}: ${fmtQty(s.available)} ${s.unit} / ${fmtQty(s.reorderLevel)}`) : ["- nothing low"]),
     "Customers who owe money:",
-    ...(debtors.length ? debtors.map((d) => `- ${d.name}: ${formatPula(d.balance)}`) : ["- nobody"]),
+    ...(debtors.length ? debtors.map((d) => `- ${d.name}: ${formatMoney(d.balance, curOf(ctx))}`) : ["- nobody"]),
     ...(canSeeProfit ? [] : ["(This staff member may not see profit or cost figures.)"]),
   ].join("\n");
 
   const answer = await ctx.ai.text({
     instructions: ASK_INSTRUCTIONS,
-    input: `Shop data:\n${data}\n\nQuestion: ${it.question ?? originalText}`,
+    input: `Country: ${countryOf(ctx).name}, money in ${curOf(ctx).name} (${curOf(ctx).symbol}).\nShop data:\n${data}\n\nQuestion: ${it.question ?? originalText}`,
   });
   await ctx.reply({ type: "text", text: answer });
 }

@@ -40,7 +40,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
 
   return (
     <>
-      <PageHeader title={`Dumela, ${current.name.split(" ")[0]}`} description={current.businessName} />
+      <PageHeader title={`${current.country.greeting}, ${current.name.split(" ")[0]}`} description={current.businessName} />
       {denied && (
         <div className="mb-6">
           <Notice tone="error">That page is only available to the shop owner.</Notice>

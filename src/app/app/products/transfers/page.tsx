@@ -12,6 +12,7 @@ const qty = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.to
 
 export default async function TransfersPage({ searchParams }: { searchParams: Promise<{ done?: string }> }) {
   const { current } = await requireRole("manager");
+  const tz = current.timezone;
   const { done } = await searchParams;
   const db = adminClient();
   const [{ data: branches }, { data: products }, { data: stock }, { data: transfers }] = await Promise.all([
@@ -119,7 +120,7 @@ export default async function TransfersPage({ searchParams }: { searchParams: Pr
                   {t.transfer_no}: {(t.src as unknown as { name: string }).name} → {(t.dst as unknown as { name: string }).name}
                 </p>
                 <p className="text-xs text-neutral-500">
-                  {fmtDate(t.created_at, true)} · {(t.by as unknown as { name: string } | null)?.name ?? "—"}
+                  {fmtDate(t.created_at, true, tz)} · {(t.by as unknown as { name: string } | null)?.name ?? "—"}
                   {t.notes ? ` · ${t.notes}` : ""}
                 </p>
                 <ul className="mt-1 text-sm">

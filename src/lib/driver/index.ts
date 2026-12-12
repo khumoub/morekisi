@@ -1,6 +1,8 @@
+import { countryOf, curOf } from "@/lib/engine/currency";
+import { methodName } from "@/lib/countries";
 import { alertStaff } from "@/lib/engine/alerts";
 import type { Context, PaymentMethod } from "@/lib/engine/types";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { completeOrder, driverPickedUp, mapLink, type OrderDeps } from "@/lib/orders/service";
 
 /**
@@ -9,22 +11,25 @@ import { completeOrder, driverPickedUp, mapLink, type OrderDeps } from "@/lib/or
  * → optional photo as proof, and the owner/managers are told.
  */
 
-const PAY: { id: PaymentMethod; title: string }[] = [
-  { id: "cash", title: "Cash" },
-  { id: "card", title: "Card" },
-  { id: "orange_money", title: "Orange Money" },
-  { id: "myzaka", title: "MyZaka" },
-  { id: "smega", title: "Smega" },
-  { id: "eft", title: "EFT / already paid" },
-  { id: "credit", title: "On account" },
-];
+/** The payment choices for this shop's country (a WhatsApp list has room for 10). */
+function payChoices(ctx: Context): { id: PaymentMethod; title: string }[] {
+  const c = countryOf(ctx);
+  const choices: { id: PaymentMethod; title: string }[] = [
+    { id: "cash", title: "Cash" },
+    { id: "card", title: "Card" },
+    ...c.mobileMoney.map((m) => ({ id: m, title: methodName(m, c).slice(0, 24) })),
+    { id: "eft", title: "EFT / already paid" },
+    { id: "credit", title: "On account" },
+  ];
+  return choices.slice(0, 10);
+}
 
 export async function handleDriver(ctx: Context): Promise<void> {
   if (ctx.party.kind !== "staff") return;
   const driver = ctx.party.user;
   const { repo, business, message } = ctx;
   const c = message.content;
-  const deps: OrderDeps = { repo, businessId: business.id, shopName: business.name, now: ctx.now, sendTo: ctx.sendTo, sendFileTo: ctx.sendFileTo };
+  const deps: OrderDeps = { repo, businessId: business.id, shopName: business.name, currency: curOf(ctx), now: ctx.now, sendTo: ctx.sendTo, sendFileTo: ctx.sendFileTo };
 
   const mine = async (orderId: string) => {
     const o = await repo.orderById(orderId);
@@ -41,7 +46,7 @@ export async function handleDriver(ctx: Context): Promise<void> {
     await ctx.reply({ type: "text", text: `✅ ${orderNo} delivered. Invoice ${r.invoice?.invoiceNo} sent to the customer.\n📸 If you can, send a photo of the delivered goods.` });
     await alertStaff(ctx, {
       roles: ["owner", "manager"],
-      text: `✅ ${driver.name} delivered *${orderNo}* to ${customerName}: ${formatPula(total)}, ${how}. Invoice ${r.invoice?.invoiceNo}.`,
+      text: `✅ ${driver.name} delivered *${orderNo}* to ${customerName}: ${formatMoney(total, curOf(ctx))}, ${how}. Invoice ${r.invoice?.invoiceNo}.`,
     });
   };
 
@@ -81,14 +86,14 @@ export async function handleDriver(ctx: Context): Promise<void> {
       if (action === "done") {
         await ctx.reply({
           type: "list",
-          body: `How did ${o.customerName} pay for *${o.orderNo}* (${formatPula(o.total)})?`,
+          body: `How did ${o.customerName} pay for *${o.orderNo}* (${formatMoney(o.total, curOf(ctx))})?`,
           button: "Payment",
-          sections: [{ rows: PAY.map((p) => ({ id: `drv:paid:${o.id}:${p.id}`, title: p.title })) }],
+          sections: [{ rows: payChoices(ctx).map((p) => ({ id: `drv:paid:${o.id}:${p.id}`, title: p.title })) }],
         });
         return;
       }
       if (action === "paid") {
-        await finish(o.id, o.orderNo, o.customerName, o.total, extra as PaymentMethod, PAY.find((p) => p.id === extra)?.title ?? extra);
+        await finish(o.id, o.orderNo, o.customerName, o.total, extra as PaymentMethod, payChoices(ctx).find((p) => p.id === extra)?.title ?? extra);
         return;
       }
     }
@@ -97,7 +102,7 @@ export async function handleDriver(ctx: Context): Promise<void> {
   // Anything else: show today's deliveries
   const list = await repo.driverOrders(driver.id);
   if (list.length === 0) {
-    await ctx.reply({ type: "text", text: `Dumela ${driver.name.split(" ")[0]} 👋 You have no deliveries right now. You'll get a message when one is assigned to you.` });
+    await ctx.reply({ type: "text", text: `${countryOf(ctx).greeting} ${driver.name.split(" ")[0]} 👋 You have no deliveries right now. You'll get a message when one is assigned to you.` });
     return;
   }
   for (const o of list.slice(0, 5)) {
@@ -108,7 +113,7 @@ export async function handleDriver(ctx: Context): Promise<void> {
         `🚚 *${o.orderNo}* · ${o.customerName}${o.customerWaId ? ` · +${o.customerWaId}` : ""}`,
         `📍 ${[o.deliveryArea, o.deliveryAddress].filter(Boolean).join(": ") || "ask the customer"}`,
         ...(map ? [map] : []),
-        `💵 ${formatPula(o.total)} · ${o.status === "out_for_delivery" ? "on the way" : "to pick up"}`,
+        `💵 ${formatMoney(o.total, curOf(ctx))} · ${o.status === "out_for_delivery" ? "on the way" : "to pick up"}`,
       ].join("\n"),
       buttons: o.status === "out_for_delivery" ? [{ id: `drv:done:${o.id}`, title: "✅ Delivered" }] : [{ id: `drv:pick:${o.id}`, title: "📦 Picked up" }, { id: `drv:done:${o.id}`, title: "✅ Delivered" }],
     });

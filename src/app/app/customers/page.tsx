@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import { fmtDate } from "@/lib/format-date";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { Badge, buttonClass, Card, Input, PageHeader } from "@/components/ui";
 import { CustomerForm } from "./customer-form";
 
@@ -10,6 +10,8 @@ export const metadata = { title: "Customers · Morekisi" };
 
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string; filter?: string; add?: string }> }) {
   const { current } = await getSession();
+  const tz = current.timezone;
+  const cur = current.currency;
   const { q = "", filter, add } = await searchParams;
   const db = await userClient();
 
@@ -35,7 +37,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
     <>
       <PageHeader
         title="Customers"
-        description={`${rows.length} customers${owed > 0 ? ` · owed to you: ${formatPula(owed)}` : ""}`}
+        description={`${rows.length} customers${owed > 0 ? ` · owed to you: ${formatMoney(owed, cur)}` : ""}`}
         actions={
           <Link href="/app/customers?add=1" className={buttonClass()}>
             Add customer
@@ -46,7 +48,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
       {add && (
         <Card className="mb-6">
           <h2 className="mb-4 font-semibold">New customer</h2>
-          <CustomerForm canSetLimit={hasRole(current.role, "manager")} />
+          <CustomerForm canSetLimit={hasRole(current.role, "manager")} symbol={current.currency.symbol} phoneExample={current.country.examplePhone} />
         </Card>
       )}
 
@@ -93,10 +95,10 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
                     </td>
                     <td className="px-4 py-3 tabular-nums text-neutral-500">{c.phone ?? "—"}</td>
                     <td className="px-4 py-3 text-right tabular-nums">
-                      {c.balance > 0 ? <Badge tone={over ? "red" : "amber"}>{formatPula(c.balance)}</Badge> : <span className="text-neutral-400">—</span>}
+                      {c.balance > 0 ? <Badge tone={over ? "red" : "amber"}>{formatMoney(c.balance, cur)}</Badge> : <span className="text-neutral-400">—</span>}
                     </td>
-                    <td className="px-4 py-3 text-neutral-500">{c.balance > 0 && c.oldest ? fmtDate(c.oldest) : "—"}</td>
-                    <td className="px-4 py-3 text-neutral-500">{c.last_seen_at ? fmtDate(c.last_seen_at) : "—"}</td>
+                    <td className="px-4 py-3 text-neutral-500">{c.balance > 0 && c.oldest ? fmtDate(c.oldest, false, tz) : "—"}</td>
+                    <td className="px-4 py-3 text-neutral-500">{c.last_seen_at ? fmtDate(c.last_seen_at, false, tz) : "—"}</td>
                   </tr>
                 );
               })}

@@ -2,6 +2,7 @@ import "server-only";
 import { adminClient } from "@/lib/db/server";
 import { CATEGORY_LABEL, isCategory } from "@/lib/expenses";
 import { pula, toCsv } from "@/lib/csv/write";
+import { methodName } from "@/lib/countries";
 
 /**
  * Accounting export: the shop's books for a date range as CSV files an accountant (or Sage,
@@ -17,9 +18,6 @@ export const EXPORTS = {
 } as const;
 export type ExportKind = keyof typeof EXPORTS;
 
-const METHOD: Record<string, string> = {
-  cash: "Cash", card: "Card", orange_money: "Orange Money", myzaka: "MyZaka", smega: "Smega", eft: "EFT", credit: "Credit", layby: "Lay-bye", loyalty: "Loyalty points",
-};
 
 /** [from, to) as local dates → timestamps in the shop's time zone. */
 function bounds(fromDate: string, toDate: string, timeZone: string) {
@@ -57,7 +55,7 @@ export async function exportCsv(kind: ExportKind, businessId: string, fromDate: 
       ["Invoice", "Date", "Time", "Customer", "Payment", "Status", "Excl. VAT", "VAT", "Total", "Cost of goods", "Gross profit", "Recorded by", "Void reason"],
       data.map((s) => [
         s.invoice_no, localDate(s.created_at, timeZone), localTime(s.created_at, timeZone), nameOf(s.customers) || "Cash customer",
-        METHOD[s.payment_method] ?? s.payment_method, s.status, pula(Number(s.subtotal_excl)), pula(Number(s.vat_amount)), pula(Number(s.total)),
+        methodName(s.payment_method), s.status, pula(Number(s.subtotal_excl)), pula(Number(s.vat_amount)), pula(Number(s.total)),
         pula(Number(s.cost_total)), pula(Number(s.subtotal_excl) - Number(s.cost_total)), nameOf(s.business_users), s.void_reason,
       ]),
     );
@@ -89,10 +87,10 @@ export async function exportCsv(kind: ExportKind, businessId: string, fromDate: 
     if (p.error) throw new Error(p.error.message);
     if (l.error) throw new Error(l.error.message);
     const rows = [
-      ...p.data.map((x) => ({ at: x.created_at, row: [x.receipt_no, localDate(x.created_at, timeZone), nameOf(x.customers), "Account payment", METHOD[x.method] ?? x.method, pula(Number(x.amount)), x.reference] })),
+      ...p.data.map((x) => ({ at: x.created_at, row: [x.receipt_no, localDate(x.created_at, timeZone), nameOf(x.customers), "Account payment", methodName(x.method), pula(Number(x.amount)), x.reference] })),
       ...l.data.map((x) => {
         const lb = x.laybys as unknown as { layby_no: string; customers: { name: string } | null } | null;
-        return { at: x.created_at, row: [x.receipt_no, localDate(x.created_at, timeZone), lb?.customers?.name ?? "", `Lay-bye ${lb?.layby_no ?? ""}`.trim(), METHOD[x.method] ?? x.method, pula(Number(x.amount)), null] };
+        return { at: x.created_at, row: [x.receipt_no, localDate(x.created_at, timeZone), lb?.customers?.name ?? "", `Lay-bye ${lb?.layby_no ?? ""}`.trim(), methodName(x.method), pula(Number(x.amount)), null] };
       }),
     ].sort((a, b) => a.at.localeCompare(b.at));
     return toCsv(["Receipt", "Date", "Customer", "For", "Method", "Amount", "Reference"], rows.map((r) => r.row));
@@ -110,7 +108,7 @@ export async function exportCsv(kind: ExportKind, businessId: string, fromDate: 
   return toCsv(
     ["Expense", "Date", "Category", "Description", "Paid to", "Method", "Excl. VAT", "VAT", "Total", "Status", "Receipt", "Recorded by"],
     data.map((e) => [
-      e.expense_no, e.spent_on, isCategory(e.category) ? CATEGORY_LABEL[e.category] : e.category, e.description, e.payee, METHOD[e.method] ?? e.method,
+      e.expense_no, e.spent_on, isCategory(e.category) ? CATEGORY_LABEL[e.category] : e.category, e.description, e.payee, methodName(e.method),
       pula(Number(e.amount) - Number(e.vat)), pula(Number(e.vat)), pula(Number(e.amount)), e.voided_at ? "voided" : "ok", e.receipt_id ? "yes" : "no", nameOf(e.business_users),
     ]),
   );

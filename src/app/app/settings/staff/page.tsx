@@ -165,7 +165,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
               <Input name="name" placeholder="Kago Sello" required />
             </Field>
             <Field label="WhatsApp number">
-              <Input name="phone" type="tel" placeholder="71 234 567" required />
+              <Input name="phone" type="tel" placeholder={session.current.country.examplePhone} required />
             </Field>
             <Field label="Role">
               <Select name="role" defaultValue="staff">

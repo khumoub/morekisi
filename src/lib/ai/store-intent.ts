@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AiUnavailableError, type LlmProvider } from "./provider";
+import { COUNTRIES, type Country } from "@/lib/countries";
 
 /**
  * What the AI returns for a CUSTOMER message. Like the back office, it only extracts:
@@ -58,9 +59,9 @@ export const storeInterpretationJsonSchema = {
   },
 } as const;
 
-export const STORE_INSTRUCTIONS = `You read WhatsApp messages that CUSTOMERS send to a shop in Botswana, and turn each into one structured action for the shop's ordering assistant. You never quote prices, stock or delivery fees yourself: the shop's database supplies those.
+export const STORE_INSTRUCTIONS = `You read WhatsApp messages that CUSTOMERS send to a shop in Africa (the country is in the shop details), and turn each into one structured action for the shop's ordering assistant. You never quote prices, stock or delivery fees yourself: the shop's database supplies those.
 
-Customers write informally, in English, Setswana or a mix, with abbreviations and typos ("cem", "12mm", "bgs", "pls"). Numbers may be words ("ten", "lesome" = 10).
+Customers write informally, in English, a local language (Setswana, Sesotho, siSwati, Swahili, Chichewa...) or a mix, with abbreviations and typos ("cem", "12mm", "bgs", "pls"). Numbers may be words ("ten", "lesome" = 10).
 
 Intents:
 - greeting: hello / dumela with nothing else.
@@ -83,13 +84,13 @@ Use the recent conversation for follow-ups ("make it 20", "the 42.5 one", "yes d
 
 export async function interpretStore(
   provider: LlmProvider,
-  input: { shopName: string; catalogue: { name: string; unit: string }[]; history: { from: "customer" | "shop"; text: string }[]; message: string },
+  input: { shopName: string; country?: Country; catalogue: { name: string; unit: string }[]; history: { from: "customer" | "shop"; text: string }[]; message: string },
 ): Promise<StoreInterpretation> {
   const catalogue = input.catalogue.slice(0, 400).map((p) => `- ${p.name} (${p.unit})`).join("\n");
   const history = input.history.length ? input.history.map((h) => `${h.from === "customer" ? "Customer" : "Shop"}: ${h.text}`).join("\n") : "(none)";
   const raw = await provider.json({
     instructions: STORE_INSTRUCTIONS,
-    shopContext: `Shop: ${input.shopName}\nProduct catalogue:\n${catalogue || "(no products yet)"}`,
+    shopContext: `Shop: ${input.shopName}\nCountry: ${(input.country ?? COUNTRIES.BW).name}\nProduct catalogue:\n${catalogue || "(no products yet)"}`,
     input: `Recent conversation:\n${history}\n\nNew message from customer:\n${input.message}`,
     schemaName: "store_interpretation",
     schema: storeInterpretationJsonSchema as unknown as Record<string, unknown>,

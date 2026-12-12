@@ -1,6 +1,8 @@
+import { countryOf, curOf } from "@/lib/engine/currency";
+import { methodName } from "@/lib/countries";
 import type { Interpretation } from "@/lib/ai/intent";
 import type { Context, OrderInfo, PaymentMethod, PendingAction } from "@/lib/engine/types";
-import { formatPula, parsePula } from "@/lib/money";
+import { formatMoney, parseMoney } from "@/lib/money";
 import { acceptOrder, assignDriver, completeOrder, feeUnknown, orderLine, rejectOrder, updateOrderStatus, type OrderDeps, type OrderResult } from "@/lib/orders/service";
 import type { Button } from "@/lib/whatsapp/outbound";
 
@@ -10,18 +12,21 @@ import type { Button } from "@/lib/whatsapp/outbound";
  */
 
 const REJECT_REASONS = ["Out of stock", "We can't deliver to that area", "We're closed / too busy today"];
-const PAY: { id: PaymentMethod; title: string }[] = [
-  { id: "cash", title: "Cash" },
-  { id: "card", title: "Card" },
-  { id: "orange_money", title: "Orange Money" },
-  { id: "myzaka", title: "MyZaka" },
-  { id: "smega", title: "Smega" },
-  { id: "eft", title: "EFT / bank transfer" },
-  { id: "credit", title: "On account (credit)" },
-];
+/** The payment choices for this shop's country (a WhatsApp list has room for 10). */
+function payChoices(ctx: Context): { id: PaymentMethod; title: string }[] {
+  const c = countryOf(ctx);
+  const choices: { id: PaymentMethod; title: string }[] = [
+    { id: "cash", title: "Cash" },
+    { id: "card", title: "Card" },
+    ...c.mobileMoney.map((m) => ({ id: m, title: methodName(m, c).slice(0, 24) })),
+    { id: "eft", title: "EFT / bank transfer" },
+    { id: "credit", title: "On account (credit)" },
+  ];
+  return choices.slice(0, 10);
+}
 
 function deps(ctx: Context): OrderDeps {
-  return { repo: ctx.repo, businessId: ctx.business.id, shopName: ctx.business.name, now: ctx.now, sendTo: ctx.sendTo, sendFileTo: ctx.sendFileTo };
+  return { repo: ctx.repo, businessId: ctx.business.id, shopName: ctx.business.name, currency: curOf(ctx), now: ctx.now, sendTo: ctx.sendTo, sendFileTo: ctx.sendFileTo };
 }
 
 const userId = (ctx: Context) => (ctx.party.kind === "staff" ? ctx.party.user.id : "");
@@ -90,9 +95,9 @@ async function askPayment(ctx: Context, o: OrderInfo) {
   }
   await ctx.reply({
     type: "list",
-    body: `How did ${o.customerName} pay for *${o.orderNo}* (${formatPula(o.total)})?`,
+    body: `How did ${o.customerName} pay for *${o.orderNo}* (${formatMoney(o.total, curOf(ctx))})?`,
     button: "Payment method",
-    sections: [{ rows: PAY.map((p) => ({ id: `ord:paid:${o.id}:${p.id}`, title: p.title })) }],
+    sections: [{ rows: payChoices(ctx).map((p) => ({ id: `ord:paid:${o.id}:${p.id}`, title: p.title })) }],
   });
 }
 
@@ -167,7 +172,7 @@ export async function continueOrderPending(ctx: Context, pending: PendingAction,
   if (pending.kind !== "order_fee" && pending.kind !== "order_reject") return false;
   const { orderId } = pending.payload as { orderId: string };
   if (pending.kind === "order_fee") {
-    const fee = /^\s*(free|none)\s*$/i.test(text) ? 0 : parsePula(text);
+    const fee = /^\s*(free|none)\s*$/i.test(text) ? 0 : parseMoney(text, curOf(ctx));
     if (fee === null) return false;
     await ctx.repo.clearPending(userId(ctx));
     await report(ctx, await acceptOrder(deps(ctx), orderId, userId(ctx), fee));
@@ -193,7 +198,7 @@ export async function handleOrderIntent(ctx: Context, it: Interpretation): Promi
       text: [
         `📦 *Open orders (${open.length})*`,
         "",
-        ...open.map(orderLine),
+        ...open.map((o) => orderLine(o, curOf(ctx))),
         ...(waiting.length ? ["", `Reply *accept ${waiting[0].orderNo}* or *reject ${waiting[0].orderNo}*.`] : []),
       ].join("\n"),
     });
@@ -222,6 +227,6 @@ export async function handleOrderIntent(ctx: Context, it: Interpretation): Promi
       if (it.payment_method) return report(ctx, await completeOrder(deps(ctx), o.id, userId(ctx), it.payment_method));
       return askPayment(ctx, o);
     default:
-      await ctx.reply({ type: "buttons", body: orderLine(o), buttons: o.status === "pending_approval" ? [{ id: `ord:acc:${o.id}`, title: "✅ Accept" }, { id: `ord:rej:${o.id}`, title: "❌ Reject" }] : statusButtons(o) });
+      await ctx.reply({ type: "buttons", body: orderLine(o, curOf(ctx)), buttons: o.status === "pending_approval" ? [{ id: `ord:acc:${o.id}`, title: "✅ Accept" }, { id: `ord:rej:${o.id}`, title: "❌ Reject" }] : statusButtons(o) });
   }
 }

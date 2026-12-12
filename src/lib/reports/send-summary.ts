@@ -5,13 +5,14 @@ import { localDate } from "@/lib/office/flows";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
 import { sendReminders } from "@/lib/crm/messaging";
 import { dailySummaryText } from "./data";
+import { currencyOf } from "@/lib/countries";
 
 /** Sends the evening summary to every owner of a shop. Returns how many owners got it. */
 export async function sendDailySummary(businessId: string, now = new Date()): Promise<number> {
   const db = adminClient();
-  const { data: b } = await db.from("businesses").select("name, timezone").eq("id", businessId).single();
+  const { data: b } = await db.from("businesses").select("name, timezone, country").eq("id", businessId).single();
   if (!b) return 0;
-  const text = await dailySummaryText(businessId, b.name, now, b.timezone);
+  const text = await dailySummaryText(businessId, b.name, now, b.timezone, currencyOf(b.country));
   const contacts = await businessContacts(businessId);
   const owners = await contacts.repo.staffToAlert(businessId, ["owner"]);
   let sent = 0;

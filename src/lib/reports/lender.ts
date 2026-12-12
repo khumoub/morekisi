@@ -7,7 +7,8 @@
  * Months before the business started recording sales in Morekisi are shown as "no records" and
  * left out of averages, so a new user isn't made to look like a failing business.
  */
-import { formatPula } from "@/lib/money";
+import { BWP, formatMoney } from "@/lib/money";
+import type { Currency } from "@/lib/countries";
 import { netProfit } from "@/lib/expenses";
 
 export interface MonthRow {
@@ -30,6 +31,8 @@ export interface MonthRow {
 
 export interface LenderInput {
   businessName: string;
+  /** Pula when not given. */
+  currency?: Currency;
   months: MonthRow[];
   /** The last month is the current one, still running. */
   lastIsPartial: boolean;
@@ -156,6 +159,7 @@ export function summariseLender(input: LenderInput): LenderSummary {
 }
 
 function lenderNotes(s: LenderSummary, input: LenderInput): string[] {
+  const cur = input.currency ?? BWP;
   const notes: string[] = [];
   if (!input.firstSaleAt) notes.push("No sales have been recorded yet.");
   else if (s.monthsRecorded < input.months.length - (input.lastIsPartial ? 1 : 0)) {
@@ -165,7 +169,7 @@ function lenderNotes(s: LenderSummary, input: LenderInput): string[] {
   if (s.lossMonths > 0) notes.push(`${s.lossMonths} month${s.lossMonths === 1 ? "" : "s"} ended with a loss after expenses.`);
   if (s.traceablePct !== null) notes.push(`${s.traceablePct}% of sales were paid by card, mobile money or bank transfer, which can be checked against bank and mobile money statements.`);
   if (s.customers.top1Pct !== null && s.customers.top1Pct >= 30) notes.push(`One customer accounts for ${s.customers.top1Pct}% of sales.`);
-  if (s.debtors.over90 > 0) notes.push(`${formatPula(s.debtors.over90)} owed by customers is more than 90 days old.`);
+  if (s.debtors.over90 > 0) notes.push(`${formatMoney(s.debtors.over90, cur)} owed by customers is more than 90 days old.`);
   if (s.totals.stockBought === 0 && s.totals.revenue > 0) notes.push("No stock purchases were recorded, so money out may be understated.");
   notes.push("These are the business's own records kept in Morekisi (sales, expenses, stock and payments as entered). They are not audited.");
   return notes;

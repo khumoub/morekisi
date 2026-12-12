@@ -1,14 +1,15 @@
 import { getSession, hasRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { CATEGORY_LABEL, EXPENSE_CATEGORIES, isCategory } from "@/lib/expenses";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { ActionForm } from "@/components/action-form";
 import { Badge, buttonClass, Card, Field, Input, Notice, PageHeader, Select } from "@/components/ui";
 import { addExpense, voidExpense } from "./actions";
+import { MethodOptions } from "@/components/method-options";
+import { methodName } from "@/lib/countries";
 
 export const metadata = { title: "Expenses · Morekisi" };
 
-const METHOD: Record<string, string> = { cash: "Cash", card: "Card", orange_money: "Orange Money", myzaka: "MyZaka", smega: "Smega", eft: "EFT" };
 
 function shiftMonth(month: string, by: number) {
   const [y, m] = month.split("-").map(Number);
@@ -18,8 +19,9 @@ function shiftMonth(month: string, by: number) {
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<{ done?: string; month?: string }> }) {
   const { current } = await getSession();
+  const cur = current.currency;
   const { done, month: m } = await searchParams;
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Gaborone" }).format(new Date());
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: current.timezone }).format(new Date());
   const month = m && /^\d{4}-\d{2}$/.test(m) ? m : today.slice(0, 7);
   const manager = hasRole(current.role, "manager");
 
@@ -64,15 +66,15 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
         <div className="space-y-6 lg:col-span-2">
           <Card>
             <p className="text-sm text-neutral-500">Total for {monthLabel}</p>
-            <p className="text-3xl font-semibold tabular-nums">{formatPula(total)}</p>
-            {vat > 0 && <p className="text-sm text-neutral-500 tabular-nums">incl. VAT {formatPula(vat)} you may be able to claim back</p>}
+            <p className="text-3xl font-semibold tabular-nums">{formatMoney(total, cur)}</p>
+            {vat > 0 && <p className="text-sm text-neutral-500 tabular-nums">incl. VAT {formatMoney(vat, cur)} you may be able to claim back</p>}
             {cats.length > 0 && (
               <ul className="mt-4 space-y-2">
                 {cats.map(([c, amt]) => (
                   <li key={c}>
                     <div className="flex justify-between text-sm">
                       <span>{isCategory(c) ? CATEGORY_LABEL[c] : c}</span>
-                      <span className="tabular-nums">{formatPula(amt)}</span>
+                      <span className="tabular-nums">{formatMoney(amt, cur)}</span>
                     </div>
                     <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
                       <div className="h-full rounded-full bg-emerald-600" style={{ width: `${Math.max(2, Math.round((amt / total) * 100))}%` }} />
@@ -110,8 +112,8 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                           {r.expense_no} · {isCategory(r.category) ? CATEGORY_LABEL[r.category] : r.category} · {(r.business_users as unknown as { name: string } | null)?.name ?? ""}
                         </p>
                       </td>
-                      <td className="p-3">{METHOD[r.method] ?? r.method}</td>
-                      <td className="p-3 text-right tabular-nums">{formatPula(Number(r.amount))}</td>
+                      <td className="p-3">{methodName(r.method, current.country)}</td>
+                      <td className="p-3 text-right tabular-nums">{formatMoney(Number(r.amount), cur)}</td>
                       <td className="whitespace-nowrap p-3 text-right">
                         {r.voided_at ? (
                           <Badge>voided</Badge>
@@ -155,10 +157,10 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
               </Select>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Amount (P)">
+              <Field label={`Amount (${cur.symbol})`}>
                 <Input name="amount" inputMode="decimal" placeholder="350" required />
               </Field>
-              <Field label="VAT on slip (P)">
+              <Field label={`VAT on slip (${cur.symbol})`}>
                 <Input name="vat" inputMode="decimal" placeholder="0" />
               </Field>
             </div>
@@ -168,11 +170,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
               </Field>
               <Field label="Paid with">
                 <Select name="method" defaultValue="cash">
-                  {Object.entries(METHOD).map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
+                  <MethodOptions country={current.country} />
                 </Select>
               </Field>
             </div>

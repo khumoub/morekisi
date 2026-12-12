@@ -41,7 +41,7 @@ export async function statementPdf(customerId: string): Promise<Response> {
   const db = await userClient();
   const { data: customer } = await db
     .from("customers")
-    .select("id, name, phone, company, businesses(name, address, phone, vat_number, invoice_footer)")
+    .select("id, name, phone, company, businesses(name, country, address, phone, vat_number, invoice_footer)")
     .eq("id", customerId)
     .maybeSingle();
   if (!customer) return new Response("Not found", { status: 404 });

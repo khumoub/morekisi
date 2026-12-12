@@ -1,8 +1,9 @@
 import { Document, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import { country, currencyOf } from "@/lib/countries";
 
 export interface StatementData {
-  business: { name: string; address: string | null; phone: string | null; vat_number: string | null; invoice_footer: string | null };
+  business: { name: string; country?: string | null; address: string | null; phone: string | null; vat_number: string | null; invoice_footer: string | null };
   customer: { name: string; phone: string | null; company: string | null };
   generatedAt: string;
   /** Oldest first. */
@@ -26,10 +27,12 @@ const s = StyleSheet.create({
   footer: { position: "absolute", left: 40, right: 40, bottom: 30, fontSize: 8, color: GREY, borderTopWidth: 1, borderColor: "#e5e7eb", paddingTop: 8 },
 });
 
-const day = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { timeZone: "Africa/Gaborone", day: "2-digit", month: "short", year: "numeric" });
+const day = (iso: string, timeZone: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { timeZone, day: "2-digit", month: "short", year: "numeric" });
 
 function StatementDocument({ data }: { data: StatementData }) {
+  const cur = currencyOf(data.business.country);
+  const tz = country(data.business.country).timezone;
   let running = 0;
   const rows = data.rows.map((r) => {
     running += r.debit - r.credit;
@@ -47,7 +50,7 @@ function StatementDocument({ data }: { data: StatementData }) {
           </View>
           <View>
             <Text style={s.title}>STATEMENT</Text>
-            <Text style={[s.muted, { textAlign: "right" }]}>{day(data.generatedAt)}</Text>
+            <Text style={[s.muted, { textAlign: "right" }]}>{day(data.generatedAt, tz)}</Text>
           </View>
         </View>
 
@@ -68,19 +71,19 @@ function StatementDocument({ data }: { data: StatementData }) {
           {rows.length === 0 && <Text style={[s.muted, { paddingVertical: 8 }]}>No account activity.</Text>}
           {rows.map((r, i) => (
             <View key={i} style={s.tr} wrap={false}>
-              <Text style={s.cDate}>{day(r.at)}</Text>
+              <Text style={s.cDate}>{day(r.at, tz)}</Text>
               <Text style={s.cRef}>{r.ref}</Text>
               <Text style={s.cDetail}>{r.kind === "invoice" ? "Invoice" : `Payment (${r.detail})`}</Text>
-              <Text style={s.cMoney}>{r.debit ? formatPula(r.debit) : ""}</Text>
-              <Text style={s.cMoney}>{r.credit ? formatPula(r.credit) : ""}</Text>
-              <Text style={s.cMoney}>{formatPula(r.balance)}</Text>
+              <Text style={s.cMoney}>{r.debit ? formatMoney(r.debit, cur) : ""}</Text>
+              <Text style={s.cMoney}>{r.credit ? formatMoney(r.credit, cur) : ""}</Text>
+              <Text style={s.cMoney}>{formatMoney(r.balance, cur)}</Text>
             </View>
           ))}
         </View>
 
         <View style={s.due}>
           <Text>{running >= 0 ? "Amount due" : "In credit"}</Text>
-          <Text>{formatPula(Math.abs(running))}</Text>
+          <Text>{formatMoney(Math.abs(running), cur)}</Text>
         </View>
 
         <View style={s.footer} fixed>

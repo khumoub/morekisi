@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession, hasRole } from "@/lib/auth/session";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { groupOverview } from "@/lib/groups/data";
 import { hasBurial, hasSavings, ordinal } from "@/lib/groups/ledger";
 import { ActionForm } from "@/components/action-form";
@@ -19,6 +19,7 @@ const FILTERS = [
 
 export default async function MembersPage({ searchParams }: { searchParams: Promise<{ show?: string; q?: string; denied?: string }> }) {
   const { current } = await getSession();
+  const cur = current.currency;
   if (current.businessType !== "group") redirect("/app");
   const { show = "active", q = "", denied } = await searchParams;
   const g = await groupOverview(current.businessId);
@@ -33,9 +34,9 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
 
   const stats = [
     { label: "Active members", value: String(active.length) },
-    { label: "Money in hand", value: formatPula(g.inHand), href: "/app/members/book" },
-    { label: "Owed by members", value: formatPula(owed.reduce((s, p) => s + p.arrears, 0)), href: "/app/members?show=behind" },
-    ...(hasSavings(g.rules.kind) ? [{ label: "Out on loan", value: formatPula(g.positions.reduce((s, p) => s + p.loanOwed, 0)) }] : []),
+    { label: "Money in hand", value: formatMoney(g.inHand, cur), href: "/app/members/book" },
+    { label: "Owed by members", value: formatMoney(owed.reduce((s, p) => s + p.arrears, 0), cur), href: "/app/members?show=behind" },
+    ...(hasSavings(g.rules.kind) ? [{ label: "Out on loan", value: formatMoney(g.positions.reduce((s, p) => s + p.loanOwed, 0), cur) }] : []),
     ...(hasBurial(g.rules.kind) ? [{ label: "Covered for funerals", value: `${active.filter((p) => p.covered).length} of ${active.length}` }] : []),
   ];
 
@@ -134,14 +135,14 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
                     <p className="font-semibold">{p.name}</p>
                     <p className="text-neutral-500">
                       {p.memberNo}
-                      {p.phone && ` · ${p.phone}`} · paid {formatPula(p.contributed)}
-                      {p.loanOwed > 0 && ` · loan ${formatPula(p.loanOwed)}`}
+                      {p.phone && ` · ${p.phone}`} · paid {formatMoney(p.contributed, cur)}
+                      {p.loanOwed > 0 && ` · loan ${formatMoney(p.loanOwed, cur)}`}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {p.status === "suspended" && <Badge tone="amber">Suspended</Badge>}
                     {hasBurial(g.rules.kind) && p.status === "active" && (p.covered ? <Badge tone="green">Covered</Badge> : <Badge tone="amber">Not covered</Badge>)}
-                    <StandingBadge p={p} />
+                    <StandingBadge p={p} cur={cur} />
                   </div>
                 </div>
               </Link>
@@ -163,7 +164,7 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
                   <Input name="name" required placeholder="Lesego Kgosi" />
                 </Field>
                 <Field label="WhatsApp number">
-                  <Input name="phone" inputMode="tel" placeholder="71 234 567" />
+                  <Input name="phone" inputMode="tel" placeholder={current.country.examplePhone} />
                 </Field>
                 <Field label="Joined on">
                   <Input name="joined_on" type="date" defaultValue={g.today} max={g.today} />
@@ -172,7 +173,7 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
                   <Input name="joining_fee" inputMode="decimal" defaultValue={g.rules.joiningFee ? String(g.rules.joiningFee / 100) : "0"} />
                 </Field>
                 <Field label="Joining fee paid by">
-                  <MethodSelect />
+                  <MethodSelect country={current.country} />
                 </Field>
               </div>
             </ActionForm>

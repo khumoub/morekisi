@@ -12,7 +12,8 @@ export interface CustomerFormValues {
   notes: string | null;
 }
 
-export function CustomerForm({ customer, canSetLimit }: { customer?: CustomerFormValues; canSetLimit: boolean }) {
+export function CustomerForm({ customer, canSetLimit, symbol = "P", phoneExample = "71 234 567" }: { customer?: CustomerFormValues; canSetLimit: boolean; symbol?: string; phoneExample?: string }) {
+  const cur = { symbol };
   return (
     <ActionForm action={saveCustomer} submitLabel={customer ? "Save" : "Add customer"}>
       {customer && <input type="hidden" name="id" value={customer.id} />}
@@ -21,13 +22,13 @@ export function CustomerForm({ customer, canSetLimit }: { customer?: CustomerFor
           <Input name="name" defaultValue={customer?.name} placeholder="Kabelo Molefe" required />
         </Field>
         <Field label="WhatsApp number" hint="So the bot recognises them when they message the shop.">
-          <Input name="phone" type="tel" defaultValue={customer?.phone ?? ""} placeholder="71 234 567" />
+          <Input name="phone" type="tel" defaultValue={customer?.phone ?? ""} placeholder={phoneExample} />
         </Field>
         <Field label="Company">
           <Input name="company" defaultValue={customer?.company ?? ""} placeholder="Optional" />
         </Field>
         {canSetLimit && (
-          <Field label="Credit limit (P)" hint="0 = no limit set. Staff are warned when a sale goes over it.">
+          <Field label={`Credit limit (${cur.symbol})`} hint="0 = no limit set. Staff are warned when a sale goes over it.">
             <Input name="credit_limit" inputMode="decimal" defaultValue={customer ? (customer.credit_limit / 100).toFixed(2) : "0"} />
           </Field>
         )}

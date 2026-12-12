@@ -1,4 +1,5 @@
 import "server-only";
+import { currencyOf } from "@/lib/countries";
 import { adminClient } from "@/lib/db/server";
 import { JOB_SELECT, loadJobs, supabaseRepo } from "@/lib/db/supabase-repo";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
@@ -12,7 +13,7 @@ export async function notifyJobCustomer(businessId: string, jobId: string, kind:
   const db = adminClient();
   const [{ data: row }, { data: biz }] = await Promise.all([
     db.from("job_cards").select(JOB_SELECT).eq("business_id", businessId).eq("id", jobId).maybeSingle(),
-    db.from("businesses").select("name").eq("id", businessId).single(),
+    db.from("businesses").select("name, country").eq("id", businessId).single(),
   ]);
   if (!row || !biz) return "failed";
   const [j] = await loadJobs(db, [row as Record<string, unknown>]);
@@ -30,6 +31,7 @@ export async function notifyJobCustomer(businessId: string, jobId: string, kind:
     template: process.env.WHATSAPP_JOB_TEMPLATE,
     free: simulatorEnabled(),
     payUrl,
+    currency: currencyOf(biz.country),
   });
   if (!msg) return "outside_window";
   const contacts = await businessContacts(businessId);

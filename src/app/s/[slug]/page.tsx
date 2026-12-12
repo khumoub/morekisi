@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminClient } from "@/lib/db/server";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import { currencyOf } from "@/lib/countries";
 
 /**
  * Public shop page: the shop's catalogue for anyone with the link, with "Order on WhatsApp" buttons
@@ -14,7 +15,7 @@ async function loadShop(slug: string) {
   const db = adminClient();
   const { data: b } = await db
     .from("businesses")
-    .select("id, name, address, phone, welcome_message, public_shop_enabled, wa_accounts(display_phone, active)")
+    .select("id, name, address, phone, welcome_message, public_shop_enabled, country, wa_accounts(display_phone, active)")
     .eq("slug", slug)
     .maybeSingle();
   if (!b || !b.public_shop_enabled) return null;
@@ -34,6 +35,7 @@ export default async function PublicShopPage({ params, searchParams }: { params:
   const { c, q = "" } = await searchParams;
   const shop = await loadShop(slug);
   if (!shop) notFound();
+  const cur = currencyOf(shop.country);
 
   const db = adminClient();
   const [{ data: categories }, { data: products }] = await Promise.all([
@@ -101,7 +103,7 @@ export default async function PublicShopPage({ params, searchParams }: { params:
                 <p className="font-medium">{p.name}</p>
                 {p.description && <p className="mt-1 text-sm text-neutral-500">{p.description}</p>}
                 <p className="mt-2 text-lg font-semibold tabular-nums">
-                  {formatPula(Number(p.price))} <span className="text-sm font-normal text-neutral-500">/ {p.unit}</span>
+                  {formatMoney(Number(p.price), cur)} <span className="text-sm font-normal text-neutral-500">/ {p.unit}</span>
                 </p>
                 <p className="text-xs text-emerald-700 dark:text-emerald-400">✅ In stock</p>
                 {shop.waDigits && (

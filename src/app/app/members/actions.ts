@@ -1,19 +1,20 @@
 "use server";
+import { ALL_MONEY_METHODS, type MoneyMethod } from "@/lib/countries";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
 import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
 import { findOrCreateCustomer } from "@/lib/customers/quick";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
 import { claimWarnings, coverAmount, type EntryKind } from "@/lib/groups/ledger";
 import { groupOverview } from "@/lib/groups/data";
 import type { ActionResult } from "@/components/action-form";
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-export type GroupMethod = "cash" | "orange_money" | "myzaka" | "smega" | "eft" | "card";
-const METHODS: readonly GroupMethod[] = ["cash", "orange_money", "myzaka", "smega", "eft", "card"];
+export type GroupMethod = MoneyMethod;
+const METHODS = ALL_MONEY_METHODS;
 /** What can be recorded by hand (loans, claims and share-outs have their own forms). */
 const HAND_KINDS: readonly EntryKind[] = ["contribution", "joining_fee", "fine", "loan_repayment", "other_in", "payout", "other_out"];
 
@@ -40,16 +41,17 @@ const refresh = (memberId?: string) => {
 
 export async function addMember(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("manager");
+  const cur = current.currency;
   if (current.businessType !== "group") return { error: "This business is not a group." };
   const joined = str(form, "joined_on");
   if (joined && !DATE.test(joined)) return { error: "Choose the date they joined." };
-  const customer = await findOrCreateCustomer(await userClient(), current.businessId, str(form, "name"), str(form, "phone"));
+  const customer = await findOrCreateCustomer(await userClient(), current.businessId, str(form, "name"), str(form, "phone"), current.country);
   if ("error" in customer) return { error: customer.error };
 
   const db = adminClient();
   const { data: member, error } = await db.rpc("add_group_member", { p_business: current.businessId, p_customer: customer.id, p_joined: joined || null, p_user: current.userId });
   if (error) return { error: error.message === "already a member" ? "They're already a member." : error.message };
-  const fee = parsePula(str(form, "joining_fee") || "0");
+  const fee = parseMoney(str(form, "joining_fee") || "0", cur);
   if (fee && fee > 0) {
     const { error: feeError } = await db.rpc("record_group_entry", {
       p_business: current.businessId,
@@ -114,13 +116,14 @@ export async function removeDependent(_prev: ActionResult, form: FormData): Prom
 
 export async function recordEntry(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("manager");
+  const cur = current.currency;
   if (current.businessType !== "group") return { error: "This business is not a group." };
   const memberId = str(form, "member_id") || null;
   if (memberId && !(await ownMember(memberId))) return { error: "Member not found." };
   const kind = str(form, "kind") as EntryKind;
   if (!HAND_KINDS.includes(kind)) return { error: "Choose what the money is for." };
   if (!memberId && !["other_in", "other_out"].includes(kind)) return { error: "Choose the member." };
-  const amount = parsePula(str(form, "amount"));
+  const amount = parseMoney(str(form, "amount"), cur);
   if (!amount || amount <= 0) return { error: "Enter the amount, e.g. 200." };
   const m = method(form);
   if (!m) return { error: "Choose how it was paid." };
@@ -160,7 +163,7 @@ export async function voidEntry(_prev: ActionResult, form: FormData): Promise<Ac
 export async function issueLoan(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const own = await ownMember(str(form, "member_id"));
   if (!own) return { error: "Member not found." };
-  const amount = parsePula(str(form, "amount"));
+  const amount = parseMoney(str(form, "amount"), own.current.currency);
   if (!amount || amount <= 0) return { error: "Enter the amount to lend." };
   const months = Number(str(form, "months"));
   if (!Number.isInteger(months) || months < 1 || months > 24) return { error: "Choose 1 to 24 months." };
@@ -189,13 +192,14 @@ export async function recordPayout(_prev: ActionResult, form: FormData): Promise
 /** Accumulating groups: the end-of-cycle share-out, one amount per member. */
 export async function recordShareOut(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("owner");
+  const cur = current.currency;
   if (current.businessType !== "group") return { error: "This business is not a group." };
   const m = method(form);
   if (!m) return { error: "Choose how the money is paid out." };
   const shares: { member: string; amount: number }[] = [];
   for (const [key, value] of form.entries()) {
     if (!key.startsWith("share_")) continue;
-    const amount = parsePula(String(value) || "0");
+    const amount = parseMoney(String(value) || "0", cur);
     if (amount === null || amount < 0) return { error: "Each share must be an amount." };
     if (amount > 0) shares.push({ member: key.slice(6), amount });
   }
@@ -210,21 +214,22 @@ export async function recordShareOut(_prev: ActionResult, form: FormData): Promi
 
 export async function saveRules(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const { current } = await requireRole("owner");
+  const cur = current.currency;
   if (current.businessType !== "group") return { error: "This business is not a group." };
   const kind = str(form, "group_kind");
   if (!["savings", "burial", "both"].includes(kind)) return { error: "Choose what kind of group this is." };
-  const contribution = parsePula(str(form, "contribution") || "0");
+  const contribution = parseMoney(str(form, "contribution") || "0", cur);
   if (contribution === null || contribution < 0) return { error: "Enter the monthly contribution, e.g. 200." };
   const dueDay = Number(str(form, "due_day"));
   if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) return { error: "Contributions are due on a day from 1 to 28." };
-  const joining = parsePula(str(form, "joining_fee") || "0");
+  const joining = parseMoney(str(form, "joining_fee") || "0", cur);
   if (joining === null || joining < 0) return { error: "The joining fee must be an amount." };
   const model = str(form, "savings_model") || "accumulating";
   if (!["accumulating", "rotating"].includes(model)) return { error: "Choose how savings are paid out." };
   const rate = Number(str(form, "interest") || "0");
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) return { error: "Loan interest must be between 0 and 100% a month." };
-  const cover = parsePula(str(form, "cover") || "0");
-  const depCover = parsePula(str(form, "dependent_cover") || "0");
+  const cover = parseMoney(str(form, "cover") || "0", cur);
+  const depCover = parseMoney(str(form, "dependent_cover") || "0", cur);
   if (cover === null || depCover === null || cover < 0 || depCover < 0) return { error: "Funeral cover must be an amount." };
   const waiting = Number(str(form, "waiting_months") || "0");
   const arrears = Number(str(form, "arrears_allowed") || "0");
@@ -268,13 +273,14 @@ export async function createClaim(_prev: ActionResult, form: FormData): Promise<
     if (!data) return { error: "Choose who passed away." };
     dependent = data as Dependent;
   }
-  const amount = parsePula(str(form, "amount")) ?? coverAmount(overview.rules, !!dependent);
+  const amount = parseMoney(str(form, "amount"), own.current.currency) ?? coverAmount(overview.rules, !!dependent);
   if (!amount || amount <= 0) return { error: "Enter the amount to pay (set the cover amounts under Group rules)." };
   const warnings = claimWarnings({
     rules: overview.rules,
     member: position,
     dependent: dependent ? { name: dependent.name, addedOn: dependent.added_on, removedOn: dependent.removed_on } : null,
     diedOn,
+    currency: own.current.currency,
   });
   const { data: claim, error } = await db.rpc("create_group_claim", {
     p_business: own.current.businessId,

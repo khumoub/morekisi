@@ -1,17 +1,18 @@
 "use server";
+import { ALL_SALE_METHODS } from "@/lib/countries";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
 import { userClient } from "@/lib/db/user";
 import type { PaymentMethod } from "@/lib/engine/types";
-import { parsePula } from "@/lib/money";
+import { parseMoney } from "@/lib/money";
 import { acceptOrder, assignDriver, completeOrder, rejectOrder, updateOrderStatus, type OrderDeps, type OrderResult } from "@/lib/orders/service";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
 import type { ActionResult } from "@/components/action-form";
 
 /** Dashboard order actions: same rules and customer messages as on WhatsApp. */
 
-const METHODS = ["cash", "card", "orange_money", "myzaka", "smega", "eft", "credit"];
+const METHODS: readonly string[] = ALL_SALE_METHODS;
 
 async function prepare(form: FormData) {
   const session = await getSession();
@@ -25,6 +26,7 @@ async function prepare(form: FormData) {
     repo: contacts.repo,
     businessId: session.current.businessId,
     shopName: session.current.businessName,
+    currency: session.current.currency,
     now: new Date(),
     sendTo: contacts.sendTo,
     sendFileTo: contacts.sendFileTo,
@@ -43,7 +45,7 @@ export async function accept(_prev: ActionResult, form: FormData): Promise<Actio
   const p = await prepare(form);
   if (!p) return { error: "Order not found." };
   const raw = String(form.get("fee") ?? "").trim();
-  const fee = raw === "" ? null : parsePula(raw);
+  const fee = raw === "" ? null : parseMoney(raw, p.deps.currency);
   if (raw !== "" && fee === null) return { error: "Delivery fee must be an amount, e.g. 150 (or 0 for free)." };
   return done(await acceptOrder(p.deps, p.orderId, p.userId, fee));
 }

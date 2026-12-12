@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/session";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { groupOverview } from "@/lib/groups/data";
 import { ActionForm } from "@/components/action-form";
 import { Card, Field, Input, PageHeader, Select } from "@/components/ui";
@@ -11,6 +11,7 @@ export const metadata = { title: "Group rules · Morekisi" };
 
 export default async function GroupRulesPage() {
   const { current } = await requireRole("owner");
+  const cur = current.currency;
   if (current.businessType !== "group") redirect("/app");
   const g = await groupOverview(current.businessId);
   const r = g.rules;
@@ -33,10 +34,10 @@ export default async function GroupRulesPage() {
                 </Select>
               </Field>
               <Field
-                label="Monthly contribution (P)"
+                label={`Monthly contribution (${cur.symbol})`}
                 hint={
                   upcoming.length
-                    ? `Changes to ${formatPula(upcoming[upcoming.length - 1].amount)} from ${monthName(upcoming[upcoming.length - 1].from_month)}.`
+                    ? `Changes to ${formatMoney(upcoming[upcoming.length - 1].amount, cur)} from ${monthName(upcoming[upcoming.length - 1].from_month)}.`
                     : "A change applies from the next month that isn't due yet; what's already owed stays the same."
                 }
               >
@@ -45,7 +46,7 @@ export default async function GroupRulesPage() {
               <Field label="Due on day" hint="Day of the month (1 to 28).">
                 <Input name="due_day" type="number" min={1} max={28} required defaultValue={r.dueDay} />
               </Field>
-              <Field label="Joining fee (P)">
+              <Field label={`Joining fee (${cur.symbol})`}>
                 <Input name="joining_fee" inputMode="decimal" defaultValue={pula(r.joiningFee)} />
               </Field>
             </div>
@@ -65,10 +66,10 @@ export default async function GroupRulesPage() {
 
             <h2 className="pt-2 font-semibold">Funeral cover</h2>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Paid when a member dies (P)">
+              <Field label={`Paid when a member dies (${cur.symbol})`}>
                 <Input name="cover" inputMode="decimal" defaultValue={pula(r.cover)} />
               </Field>
-              <Field label="Paid for a dependant (P)">
+              <Field label={`Paid for a dependant (${cur.symbol})`}>
                 <Input name="dependent_cover" inputMode="decimal" defaultValue={pula(r.dependentCover)} />
               </Field>
               <Field label="Waiting period (months)" hint="New members and dependants are covered after this.">

@@ -7,6 +7,7 @@ import type { BookingInfo, BusinessType, GroupMemberView, JobInfo, ProofInfo, Co
 import type { InboundContent, InboundMessage } from "@/lib/whatsapp/inbound";
 import type { OutboundMessage } from "@/lib/whatsapp/outbound";
 import { DEFAULT_HOURS, type WeekHours } from "@/lib/bookings/slots";
+import type { Country } from "@/lib/countries";
 
 /**
  * An in-memory shop for engine tests: products with stock, customers with balances,
@@ -76,7 +77,7 @@ const NULLS = {
   language: "en",
 };
 
-export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string; businessType?: BusinessType; services?: ServiceInfo[]; bookable?: string[]; hours?: WeekHours; paymentDetails?: string } = {}) {
+export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrderApproval?: boolean; deliveryAreas?: { name: string; fee: number }[]; payments?: boolean; stt?: SpeechToText | null; branches?: { id: string; name: string; isMain: boolean }[]; staffBranches?: Record<string, string>; paused?: boolean; aiAllowed?: boolean; checkoutFlowId?: string; businessType?: BusinessType; services?: ServiceInfo[]; bookable?: string[]; hours?: WeekHours; paymentDetails?: string; country?: Country } = {}) {
   const sent: { to: string; msg: OutboundMessage }[] = [];
   const files: { to: string; filename: string; data: Buffer; caption?: string }[] = [];
   const seen = new Set<string>();
@@ -183,7 +184,7 @@ export function fakeShop(opts: { ai?: LlmProvider | null; now?: Date; requireOrd
     async findAccount(id) {
       return id === "SHOP_NUMBER"
         ? {
-            business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed, checkoutFlowId: opts.checkoutFlowId ?? null, businessType: opts.businessType ?? "retail" },
+            business: { id: "b1", name: "Molefe Hardware", welcomeMessage: null, paused: opts.paused, aiAllowed: opts.aiAllowed, checkoutFlowId: opts.checkoutFlowId ?? null, businessType: opts.businessType ?? "retail", country: opts.country },
             account: { phoneNumberId: id, tokenSecretId: null },
           }
         : null;

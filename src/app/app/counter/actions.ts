@@ -6,7 +6,7 @@ import { adminClient } from "@/lib/db/server";
 import { userClient } from "@/lib/db/user";
 import { counterSaleProblem, type CounterSaleInput } from "@/lib/counter";
 import { inServiceWindow } from "@/lib/engine/alerts";
-import { formatPula } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { renderInvoicePdf, type InvoiceData } from "@/lib/pdf/invoice";
 import { toE164, toWaId } from "@/lib/phone";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
@@ -23,6 +23,7 @@ export interface CounterSaleResult {
 /** A walk-in sale from the counter screen: stock, cash-up and reports treat it like any other sale. */
 export async function counterSale(input: CounterSaleInput): Promise<CounterSaleResult> {
   const { current } = await getSession();
+  const cur = current.currency;
   const problem = counterSaleProblem(input);
   if (problem) return { error: problem };
   const db = await userClient();
@@ -44,8 +45,8 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
   } else if (input.newCustomer?.name.trim()) {
     const name = input.newCustomer.name.trim().slice(0, 120);
     const rawPhone = input.newCustomer.phone.trim();
-    const phone = rawPhone ? toE164(rawPhone) : null;
-    if (rawPhone && !phone) return { error: `"${rawPhone}" is not a phone number. Use e.g. 71 234 567.` };
+    const phone = rawPhone ? toE164(rawPhone, current.country) : null;
+    if (rawPhone && !phone) return { error: `"${rawPhone}" is not a phone number. Use e.g. ${current.country.examplePhone}.` };
     if (phone) {
       const { data: existing } = await db.from("customers").select("id, name, wa_id").eq("business_id", biz).eq("wa_id", toWaId(phone)).maybeSingle();
       customer = existing;
@@ -77,7 +78,7 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
     const { data: bal } = await db.from("customer_balances").select("balance, credit_limit").eq("customer_id", customer.id).maybeSingle();
     const balance = Number(bal?.balance ?? 0);
     const limit = Number(bal?.credit_limit ?? 0);
-    if (limit > 0 && balance > limit) result.warning = `⚠️ ${customer.name} now owes ${formatPula(balance)}, over their ${formatPula(limit)} limit.`;
+    if (limit > 0 && balance > limit) result.warning = `⚠️ ${customer.name} now owes ${formatMoney(balance, cur)}, over their ${formatMoney(limit, cur)} limit.`;
   }
 
   if (input.sendInvoice && customer) {
@@ -103,8 +104,8 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
             if (invErr) throw invErr;
             const pdf = await renderInvoicePdf(inv as InvoiceData);
             const contacts = await businessContacts(biz);
-            await contacts.sendTo(waId, { type: "text", text: `🙏 Thank you for shopping at *${shop}*! Here is your invoice ${sale.invoice_no} (${formatPula(Number(sale.total))}).` });
-            await contacts.sendFileTo(waId, { data: pdf, filename: `${sale.invoice_no}.pdf`, mimeType: "application/pdf" }, `${sale.invoice_no} · ${formatPula(Number(sale.total))}`);
+            await contacts.sendTo(waId, { type: "text", text: `🙏 Thank you for shopping at *${shop}*! Here is your invoice ${sale.invoice_no} (${formatMoney(Number(sale.total), cur)}).` });
+            await contacts.sendFileTo(waId, { data: pdf, filename: `${sale.invoice_no}.pdf`, mimeType: "application/pdf" }, `${sale.invoice_no} · ${formatMoney(Number(sale.total), cur)}`);
           } catch (err) {
             console.error("counter invoice send failed", sale.id, err);
           }

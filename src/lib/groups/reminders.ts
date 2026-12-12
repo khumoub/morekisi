@@ -6,6 +6,7 @@ import { simulatorEnabled } from "@/lib/simulator";
 import { localDate } from "@/lib/bookings/slots";
 import { reminderDue } from "./ledger";
 import { groupReminder } from "./notify";
+import { currencyOf } from "@/lib/countries";
 import { toPosition } from "./rows";
 
 /**
@@ -18,7 +19,7 @@ export async function sendGroupReminders(now = new Date()) {
   const result = { reminded: 0, overdue: 0, skipped: 0 };
   const { data: groups } = await db
     .from("businesses")
-    .select("id, name, timezone, group_due_day, plan, status, trial_ends_at, paid_until")
+    .select("id, name, timezone, country, group_due_day, plan, status, trial_ends_at, paid_until")
     .eq("business_type", "group");
   for (const g of groups ?? []) {
     if (accessFor({ plan: g.plan, status: g.status as SubscriptionStatus, trialEndsAt: g.trial_ends_at, paidUntil: g.paid_until }, now).blocked) continue;
@@ -42,7 +43,7 @@ export async function sendGroupReminders(now = new Date()) {
       const due = reminderDue({ ...p, remindedMonth: mark.reminded_month, overdueRemindedMonth: mark.overdue_reminded_month }, today, g.group_due_day);
       if (!due) continue;
       const { data: conv } = await db.from("conversations").select("last_inbound_at").eq("business_id", g.id).eq("wa_id", p.waId).maybeSingle();
-      const msg = groupReminder(due, p, g.name, (conv?.last_inbound_at as string | null) ?? null, now, { template: process.env.WHATSAPP_GROUP_TEMPLATE, free: simulatorEnabled() });
+      const msg = groupReminder(due, p, g.name, (conv?.last_inbound_at as string | null) ?? null, now, { template: process.env.WHATSAPP_GROUP_TEMPLATE, free: simulatorEnabled(), currency: currencyOf(g.country) });
       let sent = false;
       if (msg) {
         contacts ??= await businessContacts(g.id);
