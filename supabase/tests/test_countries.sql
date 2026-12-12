@@ -44,7 +44,7 @@ select set_business_country((select id from t where k = 'ke'), 'KE');
 insert into t select 'owner', id from business_users where business_id = (select id from t where k = 'ke');
 insert into customers (id, business_id, name, wa_id) values ('3c000000-0000-0000-0000-000000000001', (select id from t where k = 'ke'), 'Otieno', '254712000011');
 select record_payment((select id from t where k = 'ke'), (select id from t where k = 'owner'), '3c000000-0000-0000-0000-000000000001', 150000, 'mpesa', 'SLK4H7Q2XB');
-select record_expense((select id from t where k = 'ke'), (select id from t where k = 'owner'), current_date, 'transport', 'Boda boda', null, 20000, 0, 'airtel_money');
+select record_expense((select id from t where k = 'ke'), (select id from t where k = 'owner'), (now() at time zone 'Africa/Nairobi')::date, 'transport', 'Boda boda', null, 20000, 0, 'airtel_money');
 select pg_temp.fails($$select set_business_country((select id from t where k = 'ke'), 'ZA')$$, 'can''t be changed once', 'fixed after money');
 
 -- M-Pesa in, Airtel Money out: both are mobile money in the cash-up
@@ -64,7 +64,7 @@ insert into products (id, business_id, name, unit, sell_price) values ('4c000000
 insert into t select 'sale', (create_sale((select id from t where k = 'ke'), (select id from t where k = 'owner'), null, 'mpesa',
   '[{"product_id":"4c000000-0000-0000-0000-000000000001","qty":3}]'::jsonb)).id;
 select pg_temp.eq(invoice_data((select id from t where k = 'sale')) -> 'business' ->> 'country', 'KE', 'invoice knows the country');
-select pg_temp.eq((select sum(traceable_sales) from lender_monthly((select id from t where k = 'ke'), date_trunc('month', current_date)::date, (current_date + 1))), 15000::numeric, 'M-Pesa is traceable');
+select pg_temp.eq((select sum(traceable_sales) from lender_monthly((select id from t where k = 'ke'), date_trunc('month', (now() at time zone 'Africa/Nairobi')::date)::date, ((now() at time zone 'Africa/Nairobi')::date + 1))), 15000::numeric, 'M-Pesa is traceable');
 rollback;
 \o
 \echo '  countries: all assertions passed'

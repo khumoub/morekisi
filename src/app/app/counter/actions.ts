@@ -10,6 +10,7 @@ import { formatMoney } from "@/lib/money";
 import { renderInvoicePdf, type InvoiceData } from "@/lib/pdf/invoice";
 import { toE164, toWaId } from "@/lib/phone";
 import { businessContacts } from "@/lib/whatsapp/business-messenger";
+import { dispatchWebhooks } from "@/lib/webhooks/dispatch";
 
 export interface CounterSaleResult {
   error?: string;
@@ -96,6 +97,7 @@ export async function counterSale(input: CounterSaleInput): Promise<CounterSaleR
   const sale = row;
   const result: CounterSaleResult = { sale: { id: sale.id, invoiceNo: sale.invoice_no, total: Number(sale.total) }, customer: customer && { id: customer.id, name: customer.name }, invoice: null, already };
   if (already) return result;
+  after(() => dispatchWebhooks({ budgetMs: 10_000 }).catch((err) => console.error("webhook dispatch failed", err)));
   if (typeof input.shownTotal === "number" && input.shownTotal !== result.sale!.total) {
     result.warning = `Prices changed before this sale was sent: the till showed ${formatMoney(input.shownTotal, cur)}, the invoice is ${formatMoney(result.sale!.total, cur)}.`;
   }

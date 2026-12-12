@@ -10,6 +10,7 @@ import { getProvider } from "@/lib/ai";
 import type { Messenger } from "@/lib/engine/types";
 import { verifySignature } from "@/lib/whatsapp/signature";
 import { tokenFor } from "@/lib/whatsapp/tokens";
+import { dispatchWebhooks } from "@/lib/webhooks/dispatch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -90,6 +91,9 @@ export async function POST(req: NextRequest) {
     for (const s of statuses) {
       await db.from("wa_messages").update({ status: s.status }).eq("wa_message_id", s.messageId);
     }
+
+    // sales, orders and payments just recorded reach the shop's other systems straight away
+    if (messages.length) await dispatchWebhooks({ budgetMs: 10_000 }).catch((err) => console.error("webhook dispatch failed", err));
   });
 
   return new Response("OK", { status: 200 });

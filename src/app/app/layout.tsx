@@ -41,6 +41,7 @@ const nav = [
   { href: "/app/settings/whatsapp", label: "WhatsApp", minRole: "owner" },
   { href: "/app/settings/social", label: "Facebook & Instagram", minRole: "owner" },
   { href: "/app/settings/payments", label: "Online payments", minRole: "owner" },
+  { href: "/app/settings/integrations", label: "Integrations", minRole: "owner" },
   { href: "/billing", label: "Plan & billing", minRole: "owner" },
 ] as const satisfies readonly NavItem[];
 
